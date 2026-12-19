@@ -688,8 +688,7 @@ release_fetch_assets() {
   local outdir="$1" primary_base="$2" fallback_base="$3"
   shift 3
   [[ -n "$outdir" && -n "$primary_base" && -n "$fallback_base" && $# -gt 0 ]] || return 1
-  local base f ok label
-  label="${primary_base%%/releases/*}"
+  local base f ok
   if ! command -v wget &>/dev/null; then
     _release_msg error "缺少 wget 命令，无法下载发布产物（apt install wget）"
     return 1
@@ -710,7 +709,7 @@ release_fetch_assets() {
       rm -f -- "${outdir:?}/${f}"
     done
     if [[ "$base" == "$primary_base" ]]; then
-      _release_msg warn "源 ${label} 下载失败，尝试备用源"
+      _release_msg warn "主源下载失败，尝试备用源"
     fi
   done
   return 1
@@ -1044,19 +1043,15 @@ preflight_source() {
   done
 }
 
-# --branch：醒目警告 + 交互确认；非交互（stdin 非终端）直接拒绝，--yes 不能跳过
+# --branch：不做完整性校验，必须交互确认；非交互环境直接拒绝，--yes 不能跳过
 confirm_branch() {
-  _warn "================================================================"
-  _warn "  !!! 不校验模式：将直接下载分支 '${INSTALL_BRANCH}' 的源码归档 !!!"
-  _warn "  不做任何完整性校验，无法发现传输或托管平台上的篡改；"
-  _warn "  该代码将以 root 身份执行。仅供开发调试，请勿用于生产环境。"
-  _warn "================================================================"
   if [[ ! -t 0 ]]; then
-    _fail "非交互环境下拒绝按分支安装"
+    _fail "非交互环境不支持分支安装"
     exit 1
   fi
+  _warn "分支安装不做完整性校验，代码将以 root 身份运行；仅限开发调试使用"
   local answer=""
-  read -rp "确认安装未经校验的代码？请输入 yes 继续: " answer || answer=""
+  read -rp "确认安装分支 ${INSTALL_BRANCH}？请输入 yes 继续: " answer || answer=""
   if [[ "$answer" != "yes" ]]; then
     _info "已取消"
     exit 1
@@ -1102,16 +1097,16 @@ resolve_install_tag() {
       if tag=$(release_read_latest "${workdir}/LATEST"); then
         rm -f -- "${workdir}/LATEST"
         if [[ -n "$DEBNAS_RELEASE_TAG" ]] && release_version_lt "$tag" "$DEBNAS_RELEASE_TAG"; then
-          _warn "LATEST ${tag} 低于回退版本 ${DEBNAS_RELEASE_TAG}，按指针回放处理，使用回退版本"
+          _warn "LATEST 版本低于内置版本，回退到 ${DEBNAS_RELEASE_TAG}"
           tag="$DEBNAS_RELEASE_TAG"
         fi
         printf '%s\n' "$tag"
         return 0
       fi
       rm -f -- "${workdir}/LATEST"
-      _warn "LATEST 内容非法，回退到 ${DEBNAS_RELEASE_TAG}"
+      _warn "LATEST 指针无效，回退到 ${DEBNAS_RELEASE_TAG}"
     else
-      _warn "无法获取 LATEST，回退到 ${DEBNAS_RELEASE_TAG}"
+      _warn "读取 LATEST 失败，回退到 ${DEBNAS_RELEASE_TAG}"
     fi
   fi
 
@@ -1136,34 +1131,32 @@ download_repo() {
       primary_url="${BRANCH_GLOBAL_BASE}/${INSTALL_BRANCH}.tar.gz"
       fallback_url="${BRANCH_CN_BASE}/${INSTALL_BRANCH}.tar.gz"
     fi
-    _action "下载分支 ${INSTALL_BRANCH}（未校验）"
+    _action "正在下载分支 ${INSTALL_BRANCH}"
     if ! release_fetch "$tarball" "$primary_url" "$fallback_url"; then
-      _fail "所有下载源均失败"
+      _fail "下载失败：所有下载源均不可用"
       rm -rf -- "${tmpdir:?}"
       exit 1
     fi
-    _warn "已跳过完整性校验（分支）"
     _DOWNLOAD_TMPDIR="$tmpdir"
     return 0
   fi
 
   local tag
   if ! tag=$(resolve_install_tag "$tmpdir"); then
-    _fail "无法确定要安装的发布版本，请用 --tag <版本> 指定"
+    _fail "无法确定版本，请使用 --tag 指定"
     rm -rf -- "${tmpdir:?}"
     exit 1
   fi
   INSTALL_TAG="$tag"
-  _action "下载 ${tag}"
+  _action "正在下载 DebNAS ${tag}"
   if ! download_release "$tag" "$tmpdir"; then
-    _fail "所有下载源均失败（版本 ${tag} 的发布产物不存在或网络不可达）"
+    _fail "下载失败：未找到 ${tag} 的发布产物或网络不可达"
     rm -rf -- "${tmpdir:?}"
     exit 1
   fi
 
-  _action "校验"
   if ! verify_release "$tmpdir" "debnas-${tag}.tar.gz"; then
-    _fail "完整性校验未通过，已删除下载文件，安装中止"
+    _fail "安装包校验失败，已中止安装"
     rm -rf -- "${tmpdir:?}"
     exit 1
   fi
@@ -1186,13 +1179,13 @@ write_release_marker() {
   fi
   # 同目录临时文件 + mv，避免写到一半/磁盘满留下空 RELEASE 或截断标记；
   # 调用方必须检查返回值（写失败不能仍报告安装后处理成功）。
-  tmp=$(mktemp "${marker}.XXXXXX" 2>/dev/null) || { _warn "创建 RELEASE 临时文件失败：${marker}"; return 1; }
+  tmp=$(mktemp "${marker}.XXXXXX" 2>/dev/null) || { _warn "创建安装标记临时文件失败：${marker}"; return 1; }
   if ! printf 'tag=%s\nbranch=%s\nsource=%s\nchannel=%s\nregion=%s\ninstalled_via=%s\n' \
     "$tag" "$branch" "$source" "$INSTALL_CHANNEL" "$REGION" "$INSTALLED_VIA" > "$tmp" \
     || ! chmod 644 "$tmp" 2>/dev/null \
     || ! mv -f -- "$tmp" "$marker" 2>/dev/null; then
     rm -f -- "$tmp" 2>/dev/null || true
-    _warn "写入 RELEASE 失败：${marker}"
+    _warn "写入安装标记失败：${marker}"
     return 1
   fi
   return 0
@@ -1204,32 +1197,28 @@ extract_repo() {
   local tarball="${tmpdir}/debnas.tar.gz"
   local extract_dir="${tmpdir}/extract"
 
-  _action "解压"
+  _action "正在安装 DebNAS"
   if ! release_extract "$tarball" "$extract_dir"; then
-    _fail "解压失败"
+    _fail "解压安装包失败"
     rm -rf "$tmpdir"
     exit 1
   fi
 
   # 整树替换（与 debnas update 共用 DEBNAS-DEPLOY 区块）：先在暂存目录组装完整新树再一次性切换，
   # 失败即中止且旧安装不变；新版本已删除的旧模块不会残留
-  _action "部署"
   if ! deploy_tree "$extract_dir" "$DEBNAS_INSTALL_DIR"; then
-    _fail "部署失败，已中止（原有安装未改动）"
+    _fail "安装文件部署失败，原安装未改动"
     rm -rf "$tmpdir"
     exit 1
   fi
-
-  _success "文件安装完成"
 }
 
 # 安装全局命令（包装脚本内容与写入方式见 DEBNAS-DEPLOY 区块的 deploy_install_wrapper，与 debnas update 共用）
 install_debnas_bin() {
   if ! deploy_install_wrapper "$DEBNAS_BIN" "$DEBNAS_INSTALL_DIR"; then
-    _fail "全局命令安装失败：${DEBNAS_BIN}"
+    _fail "安装全局命令失败：${DEBNAS_BIN}"
     exit 1
   fi
-  _success "全局命令已安装：${DEBNAS_BIN}"
 }
 
 # 创建运行时目录
@@ -1238,7 +1227,6 @@ create_runtime_dirs() {
   mkdir -p "$DEBNAS_CONF_DIR/conf.d" "$DEBNAS_LOG_DIR" "$DEBNAS_STATE_DIR"
   chmod 755 "$DEBNAS_CONF_DIR" "$DEBNAS_LOG_DIR" "$DEBNAS_STATE_DIR"
   chmod 755 "$DEBNAS_CONF_DIR/conf.d"
-  _info "运行时目录已创建"
 }
 
 # ==================== 主流程 ====================
@@ -1282,13 +1270,11 @@ main() {
   extract_repo "$tmpdir"
   local post_failed=0
   if ! write_release_marker; then
-    _warn "新代码已部署，但 RELEASE 安装标记未写入；暂不自动进入菜单"
     post_failed=1
   fi
 
   # 安装全局命令
   if ! install_debnas_bin; then
-    _warn "新代码已部署，但全局命令安装/刷新失败"
     post_failed=1
   fi
 
@@ -1298,27 +1284,27 @@ main() {
   # 旧版文件布局与版本迁移（notify_email、login-notify.sh、firewalld-ipthreat 等；幂等）
   # 直接重跑 install.sh 升级时不经过 debnas update，这里补跑一次完整迁移（含布局步骤）
   bash -c 'source "$1/lib/bootstrap.sh" && migration_run' _ "$DEBNAS_INSTALL_DIR" \
-    || { _warn "新代码已部署，但版本迁移未完成；可稍后运行 debnas doctor 查看"; post_failed=1; }
+    || { _warn "版本迁移未完成，可稍后运行 debnas doctor 检查"; post_failed=1; }
 
   # 清理临时文件
   rm -rf "$tmpdir"
   rm -rf "$_install_tmpdir"
   trap - EXIT
-  _info "临时文件已清理"
   # 释放更新锁：下面 exec 的菜单会继承锁文件描述符，不释放会挡住之后的 debnas update
   deploy_unlock
 
   if [[ "$post_failed" -ne 0 ]]; then
-    _warn "DebNAS 新版本代码已部署，但安装后处理未全部成功；请按上方提示修复，不自动进入菜单"
+    _warn "安装后处理未完成，未自动启动菜单；请按上方提示处理"
     return 1
   fi
-  echo ""
-  _success "DebNAS 安装完成！"
-  echo ""
-  echo "  使用方法："
-  echo "    debnas           # 启动交互菜单"
-  echo "    debnas doctor    # 系统诊断"
-  echo ""
+
+  local installed_name
+  if [[ "$INSTALL_CHANNEL" == "branch" ]]; then
+    installed_name="分支 ${INSTALL_BRANCH}"
+  else
+    installed_name="${INSTALL_TAG:-$DEBNAS_RELEASE_TAG}"
+  fi
+  _success "DebNAS ${installed_name} 安装完成"
 
   # 自动启动交互菜单
   exec bash "${DEBNAS_INSTALL_DIR}/bin/debnas"

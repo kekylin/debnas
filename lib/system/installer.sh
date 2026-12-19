@@ -634,8 +634,7 @@ release_fetch_assets() {
   local outdir="$1" primary_base="$2" fallback_base="$3"
   shift 3
   [[ -n "$outdir" && -n "$primary_base" && -n "$fallback_base" && $# -gt 0 ]] || return 1
-  local base f ok label
-  label="${primary_base%%/releases/*}"
+  local base f ok
   if ! command -v wget &>/dev/null; then
     _release_msg error "缺少 wget 命令，无法下载发布产物（apt install wget）"
     return 1
@@ -656,7 +655,7 @@ release_fetch_assets() {
       rm -f -- "${outdir:?}/${f}"
     done
     if [[ "$base" == "$primary_base" ]]; then
-      _release_msg warn "源 ${label} 下载失败，尝试备用源"
+      _release_msg warn "主源下载失败，尝试备用源"
     fi
   done
   return 1
