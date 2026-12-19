@@ -282,9 +282,11 @@ publish_release() {
   out=$(_tmp_file release)
   data=$(_tmp_file release.json)
 
+  # Gitee 查询不存在的发行版时返回 HTTP 200 + null（而非 404），按不存在处理
   if _api_get_allow_404 "/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/tags/${tag}" "$out"; then
     release_id=$(jq -r '.id // empty' "$out" 2>/dev/null || true)
-    [[ -n "$release_id" ]] || die "Gitee 发行版 ${tag} 存在但无法读取 id"
+  fi
+  if [[ -n "$release_id" ]]; then
     info "复用 Gitee 发行版 ${tag}（id=${release_id}）"
     jq -n --arg name "$tag" --arg body "$body" --argjson prerelease "$pre" \
       '{name:$name, body:$body, prerelease:$prerelease}' > "$data"
