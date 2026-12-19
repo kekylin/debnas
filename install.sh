@@ -74,7 +74,6 @@ REGION="cn"
 # 本次下载通道：gitee | github；为空时跟随 REGION
 TRANSPORT=""
 UNINSTALL_MODE=0
-FORCE_YES=0
 INSTALL_TAG=""
 INSTALL_BRANCH=""
 INSTALL_REF=""
@@ -297,7 +296,7 @@ parse_args() {
         shift
         ;;
       --yes|-y)
-        FORCE_YES=1
+        # 兼容保留：覆盖更新已默认执行，不再询问
         shift
         ;;
       --)
@@ -1242,39 +1241,6 @@ create_runtime_dirs() {
   _info "运行时目录已创建"
 }
 
-# 需要确认的操作：stdin 不是终端（如 wget -O- | bash）且未加 --yes 时无法确认，以非 0 退出并提示
-# 参数：$1 - 操作名
-require_interactive_tty() {
-  if [[ ! -t 0 ]]; then
-    _fail "非交互环境（如管道方式运行）无法确认${1}，请加 --yes 重新运行（例：bash install.sh --yes）"
-    exit 1
-  fi
-}
-
-# 检测已安装状态
-check_existing_install() {
-  if [[ -d "$DEBNAS_INSTALL_DIR" ]] && [[ -f "${DEBNAS_INSTALL_DIR}/bin/debnas" ]]; then
-    _info "检测到 DebNAS 已安装"
-
-    if [[ "$FORCE_YES" -eq 1 ]]; then
-      _info "--yes 模式：自动执行覆盖更新"
-      return 0
-    fi
-    require_interactive_tty "覆盖更新"
-
-    echo ""
-    echo "  [1] 覆盖更新（保留配置和状态）"
-    echo "  [2] 退出"
-    echo ""
-    local choice=""
-    read -rp "请选择 [1/2]: " choice || choice=""
-    case "$choice" in
-      1) _info "执行覆盖更新" ;;
-      *) _info "已取消"; exit 0 ;;
-    esac
-  fi
-}
-
 # ==================== 主流程 ====================
 
 main() {
@@ -1304,9 +1270,6 @@ main() {
 
   # 检查下载来源（分支模式：交互确认；发布模式：命令与版本就绪）
   preflight_source
-
-  # 检测已安装
-  check_existing_install
 
   # 并发保护：与 debnas update 共用更新锁（DEBNAS-DEPLOY 区块）；处理上次被中断的部署残留
   deploy_lock || exit 1
