@@ -1256,18 +1256,6 @@ main() {
   # 安装模式
   check_root
 
-  echo ""
-  echo "============================================"
-  echo "  DebNAS 安装程序"
-  echo "  网络来源: ${REGION}（下载通道: ${TRANSPORT}）"
-  case "$INSTALL_CHANNEL" in
-    branch) echo "  安装来源: 分支 ${INSTALL_BRANCH}（未校验）" ;;
-    pinned) echo "  安装版本: ${INSTALL_TAG}（SHA256 校验）" ;;
-    *)      echo "  安装版本: 最新稳定版（SHA256 校验）" ;;
-  esac
-  echo "============================================"
-  echo ""
-
   # 检查下载来源（分支模式：交互确认；发布模式：命令与版本就绪）
   preflight_source
 
