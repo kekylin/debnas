@@ -1,0 +1,26 @@
+# 发布包内容控制：以下路径不进入 git archive（tools/release.sh 生成的 debnas-<tag>.tar.gz，
+# 以及 GitHub / Gitee 的"下载源码"与分支归档），保持用户下载体积不变。
+# 安装/更新只部署 bin/ lib/ modules/ config/ compose/ 与 install.sh README.md LICENSE（lib/system/installer.sh 的 deploy_tree），
+# 不依赖这里排除的任何路径。
+# ⚠️ CI 必须用 git 检出（先装 git 再 actions/checkout）：没有 git 时 checkout 改用平台归档接口，
+#    归档同样受 export-ignore 影响，tests/ 会不在工作区里。
+/tests          export-ignore
+/tools          export-ignore
+/.github        export-ignore
+/.gitattributes export-ignore
+/.gitignore     export-ignore
+# 版本指针按 raw 地址单独获取；tag 内的副本指向上一个版本，放进包里只会误导
+/LATEST         export-ignore
+# 旧发布密钥目录不进用户包（T0 已不再分发 keys/）
+/keys           export-ignore
+
+# 强制源代码文件使用 LF：Windows 下 core.autocrlf=true 会让 git archive 输出 CRLF，
+# 在 Linux 上运行时 bash 会报 $'\r'。发布归档与平台分支归档都必须保持 LF。
+*.sh            text eol=lf
+*.bats          text eol=lf
+*.bash          text eol=lf
+/install.sh     text eol=lf
+/bin/*          text eol=lf
+/config/*       text eol=lf
+/compose/*.yaml text eol=lf
+/compose/*.yml  text eol=lf

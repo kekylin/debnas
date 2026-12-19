@@ -1,0 +1,33 @@
+# 敏感配置
+config/.env
+
+# 临时文件
+*.bak
+*.swp
+*.tmp
+*.log
+tmp/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 维护者文档、变更日志、测试脚本与测试计划保存在仓库外同级 debnas-internal-docs/（不入库）；
+# 仓库内保留同名占位目录时也忽略，避免误提交。
+CLAUDE.md
+docs/
+tests/
+CHANGELOG.md
+tests/reports/
+
+# 开发工具 / IDE 配置（不入库）
+.claude/
+.cursor/
+.idea/
+.vscode/
+devdocs/
+old-projects/
+
+
+# 发布产物（tools/release.sh 输出，不入库）
+dist/

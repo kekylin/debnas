@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev, 'refactor/**']
+  pull_request:
+    branches: [main, dev]
+  workflow_call:
+
+permissions:
+  contents: read
+
+# 说明：
+# - 测试脚本与测试计划按约定保存在维护者本地的仓库外目录，不随源码推送；
+#   因此云端 CI 只执行不依赖 tests/ 的运行时语法与 ShellCheck 检查。
+# - 每个 job 在 actions/checkout 之前先装 git；.gitattributes 的 export-ignore 会排除 tools/ 等路径，
+#   避免 checkout 回退成平台归档后工作区缺文件。
+
+jobs:
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: debian:bookworm-slim
+    steps:
+      - name: Install git (checkout 需要)
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq git
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install ShellCheck
+        run: apt-get install -y -qq shellcheck
+
+      - name: Run ShellCheck on runtime scripts (error severity)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          files=(lib/**/*.sh bin/*.sh bin/debnas install.sh tools/*.sh modules/*.sh)
+          shopt -u globstar nullglob
+          failed=0
+          for f in "${files[@]}"; do
+            [[ -f "$f" ]] || continue
+            if ! shellcheck --severity=error -x "$f"; then
+              failed=1
+            fi
+          done
+          while IFS= read -r -d '' f; do
+            if ! shellcheck --severity=error -x "$f"; then
+              failed=1
+            fi
+          done < <(find modules -mindepth 2 -name '*.sh' -print0)
+          exit "$failed"
+
+  syntax:
+    name: Bash Syntax (${{ matrix.debian }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        debian: [bookworm, trixie]
+    container: debian:${{ matrix.debian }}-slim
+    steps:
+      - name: Install git (checkout 需要)
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq git
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check bash syntax on runtime scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          files=(lib/**/*.sh bin/*.sh bin/debnas install.sh tools/*.sh modules/*.sh)
+          shopt -u globstar nullglob
+          failed=0
+          for f in "${files[@]}"; do
+            [[ -f "$f" ]] || continue
+            if ! bash -n "$f"; then
+              failed=1
+            fi
+          done
+          while IFS= read -r -d '' f; do
+            if ! bash -n "$f"; then
+              failed=1
+            fi
+          done < <(find modules -mindepth 2 -name '*.sh' -print0)
+          exit "$failed"

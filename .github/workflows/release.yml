@@ -1,0 +1,309 @@
+name: Release
+
+# 发布流程（T0 平台信任模式）：
+#   tag push（v*）→ CI 门禁 → 构建 3 个产物 → GitHub Release → Gitee 发行版
+#   → 双平台下载核验 → 正式版最后提交 LATEST（并快进推送 Gitee main）。
+#
+# 需要在仓库 Settings 中准备：
+#   Environment: release（建议配置 required reviewers）
+#   Secrets: GITEE_TOKEN（Gitee 私人令牌，projects 读写）
+#            RELEASE_BOT_TOKEN（细粒度 PAT / GitHub App token，可推送 main 并绕过 tag/branch 保护）
+#   Variables（可选）: GITEE_OWNER / GITEE_REPO / GITEE_USERNAME，默认 kekylin / debnas / kekylin
+#
+# 手工重跑：Actions → Release → Run workflow，填写已存在的 tag；
+#   dry_run=true 只构建与自检，不上传任何平台。
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要重新构建/发布的已存在 tag（如 v1.0.0 或 v1.0.0-rc.1）'
+        required: true
+      dry_run:
+        description: '只构建与自检，不上传'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.m.outputs.tag }}
+      prerelease: ${{ steps.m.outputs.prerelease }}
+    steps:
+      - id: m
+        name: Resolve tag
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG_INPUT: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$TAG_INPUT"
+          else
+            tag="$REF_NAME"
+          fi
+          [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || { echo "非法 tag: $tag"; exit 1; }
+          pre=false
+          if [[ ! "$tag" =~ ^[vV]?[0-9]+(\.[0-9]+)*$ ]]; then
+            pre=true
+          fi
+          printf 'tag=%s\nprerelease=%s\n' "$tag" "$pre" >> "$GITHUB_OUTPUT"
+
+  gates:
+    name: CI gates
+    needs: meta
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build ${{ needs.meta.outputs.tag }}
+    needs: [meta, gates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Verify annotated tag
+        shell: bash
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$(git cat-file -t "refs/tags/${TAG}")" == "tag" ]] || {
+            echo "[FAIL] ${TAG} 不是附注 tag"
+            exit 1
+          }
+
+      - name: Build, self-check and generate LATEST
+        shell: bash
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: bash tools/release.sh "$TAG"
+
+      - name: Prepare release notes
+        shell: bash
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          : > release-notes.md
+          # CHANGELOG 由维护者在仓库外维护，可能不在 tag 工作树中；有对应段落时优先使用。
+          if [[ -f CHANGELOG.md ]]; then
+            awk -v t="$TAG" '
+              index($0, "## [" t "]") == 1 { p = 1; next }
+              p && index($0, "## [") == 1 { exit }
+              p { print }
+            ' CHANGELOG.md > release-notes.md
+          fi
+          if [[ ! -s release-notes.md ]]; then
+            printf 'DebNAS %s\n\n变更记录由维护者在本地保存；使用说明见仓库 README.md。\n' "$TAG" > release-notes.md
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-assets-${{ needs.meta.outputs.tag }}
+          path: dist/${{ needs.meta.outputs.tag }}
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: latest-${{ needs.meta.outputs.tag }}
+          path: LATEST
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes-${{ needs.meta.outputs.tag }}
+          path: release-notes.md
+          if-no-files-found: error
+
+  publish-github:
+    name: GitHub Release
+    needs: [meta, build]
+    if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-assets-${{ needs.meta.outputs.tag }}
+          path: assets
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes-${{ needs.meta.outputs.tag }}
+          path: notes
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PRE: ${{ needs.meta.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$REPO" --notes-file notes/release-notes.md
+            gh release upload "$TAG" --repo "$REPO" assets/* --clobber
+          else
+            args=(--repo "$REPO" --verify-tag --title "$TAG" --notes-file notes/release-notes.md)
+            [[ "$PRE" == "true" ]] && args+=(--prerelease)
+            gh release create "$TAG" "${args[@]}" assets/*
+          fi
+
+  publish-gitee:
+    name: Gitee Release
+    needs: [meta, build]
+    if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-assets-${{ needs.meta.outputs.tag }}
+          path: dist/${{ needs.meta.outputs.tag }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes-${{ needs.meta.outputs.tag }}
+          path: notes
+
+      - name: Create or update Gitee release and verify download
+        shell: bash
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_USERNAME: ${{ vars.GITEE_USERNAME || 'kekylin' }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'kekylin' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'debnas' }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PRE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          bash tools/publish-gitee.sh \
+            --tag "$TAG" \
+            --dist-dir "dist/$TAG" \
+            --body-file notes/release-notes.md \
+            --prerelease "$PRE" \
+            --push-tag
+
+  verify-downloads:
+    name: Verify both platforms
+    needs: [meta, publish-github, publish-gitee]
+    if: github.event_name != 'workflow_dispatch' || inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-assets-${{ needs.meta.outputs.tag }}
+          path: local
+
+      - name: Download and compare GitHub/Gitee assets
+        shell: bash
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          REPO: ${{ github.repository }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'kekylin' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'debnas' }}
+        run: |
+          set -euo pipefail
+          mkdir -p gh gitee
+          for f in "debnas-${TAG}.tar.gz" install.sh SHA256SUMS; do
+            curl --fail --silent --show-error --location \
+              --retry 4 --retry-delay 3 --retry-connrefused --retry-all-errors --max-time 60 \
+              "https://github.com/${REPO}/releases/download/${TAG}/${f}" -o "gh/${f}"
+            curl --fail --silent --show-error --location \
+              --retry 4 --retry-delay 3 --retry-connrefused --retry-all-errors --max-time 60 \
+              "https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/download/${TAG}/${f}" -o "gitee/${f}"
+          done
+          cmp local/SHA256SUMS gh/SHA256SUMS
+          cmp local/SHA256SUMS gitee/SHA256SUMS
+          (cd gh && sha256sum --check --strict --status SHA256SUMS)
+          (cd gitee && sha256sum --check --strict --status SHA256SUMS)
+          echo "[OK] GitHub 与 Gitee 的 3 个附件一致，SHA256SUMS 校验通过"
+
+  latest-pointer:
+    name: Update LATEST
+    needs: [meta, verify-downloads]
+    if: needs.meta.outputs.prerelease != 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_BOT_TOKEN }}
+
+      # 必须先 checkout 再下载 artifact：checkout 默认会清理未跟踪文件，若先下载 latest/ 会被清掉。
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: latest-${{ needs.meta.outputs.tag }}
+          path: latest
+
+      - name: Check LATEST artifact
+        shell: bash
+        run: test -s latest/LATEST
+
+      - name: Commit and push LATEST
+        shell: bash
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          current=$(cat LATEST 2>/dev/null || true)
+          if [[ -n "$current" && "$current" != "$TAG" ]] && ! bash tools/release.sh --is-newer "$TAG" "$current"; then
+            echo "[INFO] LATEST 当前为 ${current}，不低于 ${TAG}；保持当前版本指针"
+            exit 0
+          fi
+          cp latest/LATEST LATEST
+          [[ "$(cat LATEST)" == "$TAG" ]] || {
+            echo "[FAIL] LATEST 内容不是 ${TAG}"
+            exit 1
+          }
+          git add LATEST
+          if git diff --cached --quiet -- LATEST; then
+            echo "[INFO] LATEST 已指向 ${TAG}"
+          else
+            git config user.name "debnas-release-bot"
+            git config user.email "release-bot@users.noreply.github.com"
+            git commit -m "chore(release): LATEST → ${TAG}"
+            git push origin main
+          fi
+
+      - name: Fast-forward Gitee main
+        shell: bash
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_USERNAME: ${{ vars.GITEE_USERNAME || 'kekylin' }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER || 'kekylin' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'debnas' }}
+        run: bash tools/publish-gitee.sh --push-main
