@@ -47,13 +47,13 @@ su -
 
 Github地址
   ```shell
-bash <(wget -qO- https://raw.githubusercontent.com/kekylin/debnas/main/install.sh) -s github@main
+bash <(wget -qO- https://raw.githubusercontent.com/kekylin/debnas/legacy/install.sh) -s github@legacy
   ```
 Gitee地址（国内用户推荐）
   ```shell
-bash <(wget -qO- https://gitee.com/kekylin/debnas/raw/main/install.sh) -s gitee@main
+bash <(wget -qO- https://gitee.com/kekylin/debnas/raw/legacy/install.sh) -s gitee@legacy
   ```
-- `-s` 参数格式：平台@分支名，如 `-s github@main`、`-s gitee@dev`
+- `-s` 参数格式：平台@分支名，如 `-s github@legacy`、`-s gitee@dev`
 
 ### 4、登陆使用
 > **脚本执行完毕后，SSH 控制台将输出 Cockpit 与 Docker 管理平台地址，请按提示登录访问。**

@@ -4,8 +4,8 @@
 set -e
 
 usage() {
-  echo "用法: bash <(wget -qO- https://raw.githubusercontent.com/kekylin/debnas/main/install.sh) -s 平台@分支"
-  echo "示例: -s github@main 或 -s gitee@dev"
+  echo "用法: bash <(wget -qO- https://raw.githubusercontent.com/kekylin/debnas/legacy/install.sh) -s 平台@分支"
+  echo "示例: -s github@legacy 或 -s gitee@dev"
   exit 1
 }
 
@@ -18,7 +18,7 @@ while [[ $# -gt 0 ]]; do
         PLATFORM="${BASH_REMATCH[1]}"
         BRANCH="${BASH_REMATCH[2]}"
       else
-        echo "[FAIL] -s 参数格式错误，应为 平台@分支，如 github@main"
+        echo "[FAIL] -s 参数格式错误，应为 平台@分支，如 github@legacy"
         usage
       fi
       ;;
