@@ -102,16 +102,36 @@ jobs:
         run: |
           set -euo pipefail
           : > release-notes.md
-          # 仓库根 CHANGELOG.md 保留正式发行版记录；存在对应段落时优先使用。
-          if [[ -f CHANGELOG.md ]]; then
+          notes_src="CHANGELOG.md"
+          notes_tmp=""
+          # 仓库根 CHANGELOG.md 保留正式发行版记录；旧 tag 尚未包含该文件时从 main 读取
+          if [[ ! -f "$notes_src" ]]; then
+            notes_tmp="$(mktemp)"
+            if git fetch --no-tags origin main >/dev/null 2>&1 \
+              && git show FETCH_HEAD:CHANGELOG.md > "$notes_tmp" 2>/dev/null; then
+              notes_src="$notes_tmp"
+            else
+              notes_src=""
+            fi
+          fi
+          if [[ -n "$notes_src" ]]; then
             awk -v t="$TAG" '
               index($0, "## [" t "]") == 1 { p = 1; next }
               p && index($0, "## [") == 1 { exit }
               p { print }
-            ' CHANGELOG.md > release-notes.md
+            ' "$notes_src" > release-notes.md
           fi
+          [[ -n "$notes_tmp" ]] && rm -f "$notes_tmp"
+          # 没有对应段落时用提交记录兜底，避免出现无内容的占位说明
           if [[ ! -s release-notes.md ]]; then
-            printf 'DebNAS %s\n\n变更记录由维护者在本地保存；使用说明见仓库 README.md。\n' "$TAG" > release-notes.md
+            printf '### 更新内容\n\n' > release-notes.md
+            prev_tag=$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2>/dev/null || true)
+            if [[ -n "$prev_tag" ]]; then
+              git log --no-merges --pretty='- %s' "${prev_tag}..${TAG}" \
+                | grep -v '^- chore(release):' >> release-notes.md || true
+            else
+              git log -n 20 --no-merges --pretty='- %s' "$TAG" >> release-notes.md || true
+            fi
           fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
