@@ -59,14 +59,22 @@ setup_temp_environment() {
 
 module_enable_feature() {
   ensure_module_deps hosts-sync || return 1
+  local schedule
+  schedule=$(cron_select_schedule hosts-sync)
   setup_temp_environment || { log_error "初始化 Hosts 同步临时环境失败"; return 1; }
   init_domains_config || { log_error "初始化 Hosts 同步域名配置失败"; return 1; }
   install_missing_dependencies dig ping curl || true
+  feature_enable "hosts-sync" || { log_error "记录 Hosts 同步启用状态失败"; return 1; }
+  if ! cron_register "hosts-sync" "${schedule}"; then
+    log_error "注册定时任务失败，Hosts 同步未启用"
+    feature_disable "hosts-sync" 2>/dev/null || true
+    return 1
+  fi
   log_info "启用 Hosts 同步，开始更新 Hosts 文件"
   if ! update_hosts; then
     log_warning "本次未能更新 Hosts（原 hosts 保持不变），将在下次定时任务时重试"
   fi
-  feature_enable "hosts-sync" || { log_error "记录 Hosts 同步启用状态失败"; return 1; }
+  log_detail "定时更新已开启：${schedule}（$(cron_describe "${schedule}")）"
   log_success "Hosts 同步已启用"
   module_mark_action
   return 0
@@ -94,7 +102,7 @@ module_disable_feature() {
 }
 
 menu() {
-  local -a items=("启用 Hosts 同步" "禁用 Hosts 同步" "定时设置")
+  local -a items=("启用 Hosts 同步" "禁用 Hosts 同步")
   local choice exit_code action_failed=0
   while true; do
     UI_MENU_RESULT_SUFFIX=".txt" UI_MENU_BLANK_BEFORE=1 UI_MENU_BACK_LABEL="← 返回上级" \
@@ -110,7 +118,6 @@ menu() {
     case "$choice" in
       0) module_enable_feature || action_failed=1 ;;   # 失败累计，退出菜单时返回非 0
       1) module_disable_feature || action_failed=1 ;;
-      2) cron_settings_menu "hosts-sync" ;;
     esac
   done
 }
@@ -178,7 +185,7 @@ module_plan() {
   done
   domain_count=$(load_domains 2>/dev/null | grep -c . || true)
 
-  echo "info|同步 Hosts|交互式菜单：启用（立即解析并写入）/ 禁用（移除区块）/ 定时设置，按选择执行；DEBNAS_FORCE_YES=1 时直接更新一次"
+  echo "info|同步 Hosts|交互式菜单：启用（询问定时并立即解析写入）/ 禁用（移除区块与定时任务），按选择执行；DEBNAS_FORCE_YES=1 时直接更新一次"
   [[ ${#missing[@]} -gt 0 ]] && echo "pkg|${missing[*]}|启用/更新时自动安装"
   if [[ -f "${DOMAINS_CONF_FILE}" ]]; then
     echo "info|${DOMAINS_CONF_FILE}|域名列表已存在（${domain_count:-0} 个），保留不改"
@@ -190,7 +197,7 @@ module_plan() {
   if [[ "$(cron_state hosts-sync)" == "on" ]]; then
     echo "info|定时任务|定时更新已开启（$(cron_get_schedule hosts-sync 2>/dev/null || echo 已注册)）；禁用时移除"
   else
-    echo "cron|定时任务|仅当在「定时设置」中启用时写入 root 的定时任务（默认 0 0 * * *）；禁用时移除"
+    echo "cron|定时任务|启用时询问定时表达式并写入 root 定时任务（默认 0 0 * * *）；禁用时移除"
   fi
   echo "risk|域名解析|列表内域名将固定解析到写入的 IP，未开定时更新时 IP 过期可能导致访问失败"
   return 0
