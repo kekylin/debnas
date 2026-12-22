@@ -3,6 +3,7 @@
 # @name: 配置防火墙
 # @category: 安全防护
 # @depends:
+# @ready_service: firewalld
 # @version: 1.0.0
 # @order: 41
 # 功能：安装 firewalld 防火墙服务

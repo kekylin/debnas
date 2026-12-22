@@ -3,6 +3,7 @@
 # @name: 安装 Docker CE
 # @category: 容器管理
 # @depends: wget,curl
+# @ready_service: docker
 # @version: 1.0.0
 # @order: 50
 # 功能：安装 Docker CE 社区版

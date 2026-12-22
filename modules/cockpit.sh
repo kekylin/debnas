@@ -4,6 +4,7 @@
 # @category: 管理面板
 # @depends: curl
 # @depend_modules: sources
+# @ready_service: cockpit.socket
 # @version: 4.0.0
 # @order: 30
 # 功能：安装 Cockpit 核心组件（从 backports 获取最新版本）

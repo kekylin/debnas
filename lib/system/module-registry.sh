@@ -72,6 +72,8 @@ _reset_registry_entry() {
   _MODULE_REGISTRY["${m}.description"]=""
   _MODULE_REGISTRY["${m}.depends"]=""
   _MODULE_REGISTRY["${m}.depend_modules"]=""
+  _MODULE_REGISTRY["${m}.ready_service"]=""
+  _MODULE_REGISTRY["${m}.ready_check"]=""
   _MODULE_REGISTRY["${m}.version"]="1.0.0"
   _MODULE_REGISTRY["${m}.debian_min"]="bookworm"
   _MODULE_REGISTRY["${m}.arch"]=""
@@ -379,7 +381,7 @@ get_modules_by_category() {
 
 # 获取模块的指定元数据字段
 # 参数：$1 - 模块名
-#       $2 - 字段名（name|category|description|depends|depend_modules|version|order|path|cron|cron_schedule）
+#       $2 - 字段名（name|category|description|depends|depend_modules|ready_service|ready_check|version|order|path|cron|cron_schedule）
 #       $3 - 默认值（可选）
 # 输出：字段值
 get_module_field() {
@@ -443,7 +445,26 @@ module_exists() {
   [[ -n "${_MODULE_REGISTRY["${module_name}.path"]:-}" ]]
 }
 
-# 检查依赖模块是否已就绪（全部成功完成）
+# 依赖模块运行时就绪判定：状态记录未成功时，按模块声明的 @ready_service / @ready_check 检查实况
+# @ready_service: 服务正在运行即就绪（如 firewalld）
+# @ready_check:   调用公共库中的只读检查函数（无参数，返回 0 即就绪，如 apt_source_ready）
+# 参数：$1 - 模块名
+# 返回：0 实况就绪，1 未声明或未就绪
+_module_runtime_ready() {
+  local module_name="${1:?_module_runtime_ready: 缺少模块名}"
+  local svc fn
+  svc="${_MODULE_REGISTRY["${module_name}.ready_service"]:-}"
+  if [[ -n "$svc" ]]; then
+    # 单测可能只加载 module-registry + state；服务检查函数缺失时不做实况兜底
+    declare -F service_is_active &>/dev/null && service_is_active "$svc" && return 0
+  fi
+  fn="${_MODULE_REGISTRY["${module_name}.ready_check"]:-}"
+  [[ "$fn" =~ ^[a-z_][a-z0-9_]*$ ]] || return 1
+  declare -F "$fn" &>/dev/null || return 1
+  "$fn"
+}
+
+# 检查依赖模块是否已就绪（状态记录成功，或 @ready_service / @ready_check 声明的实况就绪）
 # 参数：$1 - 目标模块名
 # 输出：未就绪的依赖模块名列表（每行一个，为空则全部就绪）
 # 返回：0 全部就绪，1 有未就绪的依赖
@@ -468,7 +489,7 @@ check_module_deps_ready() {
     dep="${dep%"${dep##*[![:space:]]}"}"
     [[ -n "$dep" ]] || continue
 
-    if ! state_is_installed "$dep" 2>/dev/null; then
+    if ! state_is_installed "$dep" 2>/dev/null && ! _module_runtime_ready "$dep"; then
       not_ready+=("$dep")
     fi
   done
