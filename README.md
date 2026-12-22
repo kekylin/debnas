@@ -47,7 +47,7 @@ su -
 
 国内用户（默认：来源 `cn` + Gitee 下载通道）
   ```shell
-bash <(wget -qO- https://gitee.com/kekylin/debnas/raw/v1.0.1/install.sh)
+bash <(wget -qO- https://gitee.com/kekylin/debnas/raw/main/install.sh)
   ```
 - 安装完成后自动启动交互菜单。
 - 项目在 Gitee 和 GitHub 同步维护，两个平台互为备用。
