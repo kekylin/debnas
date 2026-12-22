@@ -54,9 +54,9 @@ readonly RAW_CN_BASE="https://gitee.com/kekylin/debnas/raw/main"
 # 发布通道：
 #   latest = main 分支脚本，优先读取 LATEST，失败时回退到 DEBNAS_RELEASE_TAG
 #   pinned = tag 内脚本（由 tools/release.sh --bump 生成），固定安装 DEBNAS_RELEASE_TAG
-readonly DEBNAS_RELEASE_CHANNEL="latest"
+readonly DEBNAS_RELEASE_CHANNEL="pinned"
 # 回退安装的稳定版本（由 tools/release.sh 更新，勿手改）
-readonly DEBNAS_RELEASE_TAG="v1.0.0"
+readonly DEBNAS_RELEASE_TAG="v1.0.1"
 
 # ==================== 输出函数 ====================
 

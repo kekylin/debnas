@@ -9,7 +9,7 @@ IFS=$'\n\t'
 # ==================== 常量定义 ====================
 
 # DebNAS 版本（日期版本号；用于首页/状态展示，不再提供 --version 参数）
-readonly DEBNAS_VERSION="${DEBNAS_VERSION:-v1.0.0}"
+readonly DEBNAS_VERSION="${DEBNAS_VERSION:-v1.0.1}"
 
 # ==================== 公共接口 ====================
 
