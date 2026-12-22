@@ -271,9 +271,13 @@ restart_cockpit() {
 }
 
 # ==================== 启用/禁用 ====================
+
 enable_bing_wallpaper() {
   ensure_module_deps wallpaper || return 1
   check_cockpit_version || return 1
+
+  local schedule
+  schedule=$(cron_select_schedule wallpaper)
 
   prepare_env
   log_info "获取 Bing 每日壁纸"
@@ -284,6 +288,12 @@ enable_bing_wallpaper() {
     fi
     if restart_cockpit; then
       feature_enable "wallpaper" || { log_error "记录壁纸启用状态失败"; return 1; }
+      if ! cron_register "wallpaper" "${schedule}"; then
+        log_error "注册定时任务失败，壁纸未启用"
+        feature_disable "wallpaper" 2>/dev/null || true
+        return 1
+      fi
+      log_detail "每日自动更新已开启：${schedule}（$(cron_describe "${schedule}")）"
       log_success "登录页壁纸已启用"
       module_mark_action
     else
@@ -359,7 +369,7 @@ auto_update_mode() {
 
 # ==================== 交互菜单 ====================
 main_menu() {
-  local -a items=("启用壁纸" "禁用壁纸" "定时设置")
+  local -a items=("启用壁纸" "禁用壁纸")
   local choice exit_code
   while true; do
     UI_MENU_BLANK_BEFORE=1 UI_MENU_BACK_LABEL="← 返回上级" ui_menu_select choice "wallpaper-menu" "登录页壁纸" "${items[@]}" || {
@@ -375,7 +385,6 @@ main_menu() {
     case "$choice" in
       0) enable_bing_wallpaper ;;
       1) disable_bing_wallpaper ;;
-      2) cron_settings_menu "wallpaper" ;;
     esac
     echo ""
   done
@@ -429,7 +438,7 @@ module_status() {
 module_plan() {
   local cron
   cron=$(cron_state "wallpaper")
-  echo "info|动作范围|交互菜单：启用/禁用壁纸、定时设置；非交互调用直接启用；定时任务模式更新壁纸"
+  echo "info|动作范围|交互菜单：启用（询问每日更新定时并立即下载）/ 禁用；非交互调用直接启用；定时任务模式更新壁纸"
   _wp_cockpit_installed \
     || echo "risk|Cockpit|未安装：启用会失败（需先运行 Cockpit 面板模块，且版本不低于 347）"
   echo "info|Cockpit 版本|需 347+；Debian 13 基础源仅提供 337，依赖 sources 模块启用 trixie-backports"\
@@ -445,7 +454,7 @@ module_plan() {
   echo "service|Cockpit 面板|启用/禁用：重启 Cockpit（或 cockpit.socket）；定时更新仅在样式变化时重启"
   case "$cron" in
     on)  echo "info|定时任务|已开启每日更新" ;;
-    *)   echo "cron|定时任务|定时设置：默认每天 00:00（可自定义表达式），未启用功能时自动启用" ;;
+    *)   echo "cron|定时任务|启用壁纸时询问定时表达式并注册定时任务（默认每天 00:00）；禁用时移除" ;;
   esac
 
   # 禁用
