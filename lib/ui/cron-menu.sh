@@ -26,6 +26,49 @@ _cron_module_default_schedule() {
   printf '%s\n' "$schedule"
 }
 
+# 启用功能时使用的定时表达式：已有自定义表达式优先，否则取 @cron_schedule（缺省每天 00:00）
+# 参数：$1 - 模块名
+# 输出：cron 表达式
+cron_resolve_schedule() {
+  local module_name="${1:?cron_resolve_schedule: 缺少模块名}"
+  local schedule=""
+  schedule=$(cron_get_schedule "$module_name" 2>/dev/null) || schedule=""
+  [[ -n "$schedule" ]] || schedule=$(_cron_module_default_schedule "$module_name")
+  printf '%s\n' "$schedule"
+}
+
+# 启用功能时交互询问定时表达式（空输入/非法表达式回退默认值）
+# 参数：$1 - 模块名
+# 输出：cron 表达式
+cron_prompt_schedule() {
+  local module_name="${1:?cron_prompt_schedule: 缺少模块名}"
+  local default_schedule input
+  default_schedule=$(cron_resolve_schedule "$module_name")
+  input=$(ui_input "请输入定时表达式（留空使用默认 $(cron_describe "$default_schedule")）" "$default_schedule")
+  if [[ -z "$input" ]]; then
+    printf '%s\n' "$default_schedule"
+    return 0
+  fi
+  if cron_validate_schedule "$input"; then
+    printf '%s\n' "$input"
+    return 0
+  fi
+  log_warning "无效定时表达式：${input}，使用默认：${default_schedule}"
+  printf '%s\n' "$default_schedule"
+}
+
+# 启用功能时选择定时表达式：交互终端询问用户，非交互/一键部署/cron 模式沿用已有或默认值
+# 参数：$1 - 模块名
+# 输出：cron 表达式
+cron_select_schedule() {
+  local module_name="${1:?cron_select_schedule: 缺少模块名}"
+  if [[ "${DEBNAS_SOLUTION_MODE:-0}" != "1" && "${DEBNAS_CRON_MODE:-0}" != "1" && -t 0 && -t 1 ]]; then
+    cron_prompt_schedule "$module_name"
+  else
+    cron_resolve_schedule "$module_name"
+  fi
+}
+
 # 交互式启用定时任务：先询问时间，再自动补齐功能并注册
 # 参数：$1 - 模块名
 # 返回：0 成功，1 失败
