@@ -288,14 +288,14 @@ publish_release() {
   fi
   if [[ -n "$release_id" ]]; then
     info "复用 Gitee 发行版 ${tag}（id=${release_id}）"
-    jq -n --arg name "$tag" --arg body "$body" --argjson prerelease "$pre" \
-      '{name:$name, body:$body, prerelease:$prerelease}' > "$data"
+    jq -n --arg tag "$tag" --arg name "$tag" --arg body "$body" --argjson prerelease "$pre" \
+      '{tag_name:$tag, name:$name, body:$body, prerelease:$prerelease}' > "$data"
     local patch_out patch_code
     patch_out=$(_tmp_file patch)
     patch_code=$(_api_request PATCH "/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${release_id}" "$patch_out" "$data") || patch_code=0
     case "$patch_code" in
       200|201) info "已更新 Gitee 发行版说明" ;;
-      *) warn "Gitee 发行版说明更新失败（HTTP ${patch_code}，继续上传附件）" ;;
+      *) warn "Gitee 发行版说明更新失败（HTTP ${patch_code}：$(tr '\n' ' ' < "$patch_out" 2>/dev/null | head -c 200)，继续上传附件）" ;;
     esac
   else
     jq -n --arg tag "$tag" --arg name "$tag" --arg body "$body" \
