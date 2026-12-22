@@ -650,21 +650,22 @@ _release_msg() {
 }
 
 # 下载单个文件（主源失败自动切换备用源）
-# 参数：$1 - 输出文件  $2 - 主源 URL  $3 - 备用源 URL  [$4 - 超时秒  $5 - 重试次数]
+# 参数：$1 - 输出文件  $2 - 主源 URL  $3 - 备用源 URL
+#       [$4 - 超时秒  $5 - 重试次数  $6 - 1=始终安静（不输出 wget 连接/进度信息，用于 LATEST 等小文件探测）]
 # 返回：0 成功，1 失败（失败时删除输出文件）
 release_fetch() {
   local out="$1" primary_url="$2" fallback_url="$3"
-  local tmo="${4:-${DEBNAS_FETCH_TIMEOUT:-30}}" tries="${5:-${DEBNAS_FETCH_TRIES:-3}}"
+  local tmo="${4:-${DEBNAS_FETCH_TIMEOUT:-30}}" tries="${5:-${DEBNAS_FETCH_TRIES:-3}}" quiet="${6:-0}"
   [[ -n "$out" && -n "$primary_url" && -n "$fallback_url" ]] || return 1
   if ! command -v wget &>/dev/null; then
     _release_msg error "缺少 wget 命令，无法下载发布产物（apt install wget）"
     return 1
   fi
   # --timeout/--tries：网络不可达时避免无限挂起（项目红线）
-  # 终端下保留 wget 进度条（下载可能持续数十秒）；输出被重定向/写日志时保持安静
+  # 终端下保留 wget 进度条（下载可能持续数十秒）；quiet=1 或输出被重定向/写日志时保持安静
   _release_fetch_one() {
     local url="$1"
-    if [[ -t 2 ]]; then
+    if [[ "$quiet" != "1" && -t 2 ]]; then
       wget --progress=bar:force:noscroll --timeout="$tmo" --tries="$tries" -O "$out" "$url"
     else
       wget -q --timeout="$tmo" --tries="$tries" -O "$out" "$url" 2>/dev/null
@@ -1093,7 +1094,7 @@ resolve_install_tag() {
     else
       primary="$RAW_GLOBAL_BASE"; fallback="$RAW_CN_BASE"
     fi
-    if release_fetch "${workdir}/LATEST" "${primary}/LATEST" "${fallback}/LATEST"; then
+    if release_fetch "${workdir}/LATEST" "${primary}/LATEST" "${fallback}/LATEST" "" "" 1; then
       if tag=$(release_read_latest "${workdir}/LATEST"); then
         rm -f -- "${workdir}/LATEST"
         if [[ -n "$DEBNAS_RELEASE_TAG" ]] && release_version_lt "$tag" "$DEBNAS_RELEASE_TAG"; then
