@@ -93,33 +93,49 @@ _apt_sources_sig() {
   printf '%s' "$sig"
 }
 
-# 安全执行 apt update（锁等待 + 直接执行 + 进程内去重）
+# 安全执行 apt update（跨进程互斥 + 锁等待 + 直接执行 + 进程内去重）
 # 参数：无
 # 返回：0 成功，1 失败
 # 去重：同一进程内源文件未变化时跳过重复更新；源文件被改写（如本模块刚写入新源）后签名变化，会重新更新
+# 并发：多个 DebNAS 定时任务（如 sys-patches 与 auto-updates）可能同时触发 apt update，
+#       fuser 探测存在检查-启动竞态，先拿到锁的 apt 会让另一个直接报锁冲突失败；
+#       因此整个更新过程在 DebNAS 的 flock 互斥锁（apt-update）内串行执行，后到者等待后继续。
 apt_update_safe() {
-  local sig
+  local sig lock_fd="" rc=0
+  local -a apt_q=()
   sig=$(_apt_sources_sig)
   if [[ -n "$sig" && "$_DEBNAS_APT_UPDATED_SIG" == "$sig" ]]; then
     log_detail "软件包列表本进程内已更新，跳过"
     return 0
   fi
 
-  if ! apt_wait_for_lock; then
-    return 1
+  if declare -F lock_acquire &>/dev/null; then
+    if ! lock_acquire "apt-update" lock_fd --timeout "$APT_LOCK_TIMEOUT"; then
+      log_error "等待 APT 更新互斥锁超时（${APT_LOCK_TIMEOUT} 秒）"
+      return 1
+    fi
   fi
 
-  log_info "更新软件包列表"
-  # 终端：-q 保留 Get/Hit 活动行（感知未卡住）；输出被重定向/写日志：-qq 保持日志干净
-  local -a apt_q=(-qq)
-  [[ -t 2 ]] && apt_q=(-q)
-  if DEBIAN_FRONTEND=noninteractive apt -o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}" update "${apt_q[@]}" >&2; then
-    _DEBNAS_APT_UPDATED_SIG="$sig"
-    log_detail "软件包列表已更新"
-    return 0
+  if ! apt_wait_for_lock; then
+    rc=1
+  else
+    log_info "更新软件包列表"
+    # 终端：-q 保留 Get/Hit 活动行（感知未卡住）；输出被重定向/写日志：-qq 保持日志干净
+    apt_q=(-qq)
+    [[ -t 2 ]] && apt_q=(-q)
+    if DEBIAN_FRONTEND=noninteractive apt -o "DPkg::Lock::Timeout=${APT_LOCK_TIMEOUT}" update "${apt_q[@]}" >&2; then
+      _DEBNAS_APT_UPDATED_SIG="$sig"
+      log_detail "软件包列表已更新"
+    else
+      log_error "更新软件包列表失败"
+      rc=1
+    fi
   fi
-  log_error "更新软件包列表失败"
-  return 1
+
+  if declare -F lock_release &>/dev/null; then
+    lock_release "$lock_fd"
+  fi
+  return "$rc"
 }
 
 # 智能安装软件包（过滤已装包 + apt update 去重 + 锁等待）
