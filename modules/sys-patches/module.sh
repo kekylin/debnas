@@ -34,7 +34,7 @@ main_menu() {
     return 1
   fi
 
-  local -a items=("启用更新检查" "禁用更新检查" "定时设置")
+  local -a items=("启用更新检查" "禁用更新检查")
   while true; do
     local choice exit_code
     UI_MENU_BLANK_BEFORE=1 UI_MENU_BACK_LABEL="← 返回上级" ui_menu_select choice "sys-patches-menu" "检查系统更新" "${items[@]}" || {
@@ -49,7 +49,6 @@ main_menu() {
     case "$choice" in
       0) module_enable_feature ;;
       1) module_disable_feature ;;
-      2) cron_settings_menu "sys-patches" ;;
     esac
   done
 }
@@ -66,8 +65,16 @@ module_enable_feature() {
   if ! verify_system_support; then
     return 1
   fi
+  local schedule
+  schedule=$(cron_select_schedule sys-patches)
   execute_update_check
-  feature_enable "sys-patches"
+  feature_enable "sys-patches" || { log_error "记录功能状态失败，系统更新未启用"; return 1; }
+  if ! cron_register "sys-patches" "${schedule}"; then
+    log_error "注册定时任务失败，系统更新未启用"
+    feature_disable "sys-patches" 2>/dev/null || true
+    return 1
+  fi
+  log_detail "定时检查已开启：${schedule}（$(cron_describe "${schedule}")）"
   log_success "系统更新已启用"
   module_mark_action
   return 0
@@ -144,7 +151,7 @@ module_plan() {
   local cmd cron
   cron=$(cron_state "sys-patches")
 
-  echo "info|动作范围|交互菜单：启用/禁用更新检查、定时设置；DEBNAS_FORCE_YES=1 直接检测一次；定时任务模式检测后有更新才发邮件"
+  echo "info|动作范围|交互菜单：启用（询问定时并立即检测一次）/ 禁用；DEBNAS_FORCE_YES=1 直接检测一次；定时任务模式检测后有更新才发邮件"
   for cmd in "${REQUIRED_CMDS[@]}"; do
     command -v "$cmd" &>/dev/null || missing+=("$cmd")
   done
@@ -159,7 +166,7 @@ module_plan() {
       schedule=$(cron_get_schedule "sys-patches" 2>/dev/null) || schedule=""
       echo "info|定时任务|已启用：${schedule}（$(cron_describe "$schedule")）"
       ;;
-    *) echo "cron|定时任务|定时设置：默认每天 00:00（可自定义表达式），未启用功能时自动启用" ;;
+    *) echo "cron|定时任务|启用更新检查时询问定时表达式并注册定时任务（默认每天 00:00）；禁用时移除" ;;
   esac
   echo "cron|定时任务|禁用：移除定时检查条目"
   return 0
