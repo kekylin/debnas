@@ -3,6 +3,7 @@
 # @name: 配置软件源
 # @category: 基础系统
 # @depends:
+# @ready_check: apt_source_ready
 # @version: 1.3.0
 # @order: 10
 # @interactive: true

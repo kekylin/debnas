@@ -388,6 +388,41 @@ apt_source_legacy_uri() {
        }' "$file" 2>/dev/null || true
 }
 
+# 判断当前 DEB822 主软件源是否已满足模块默认配置（供依赖就绪判定）：
+# 首个启用的源段落包含 URIs 与 Suites，套件包含当前系统代号；stable 还需包含 ${codename}-backports
+# （Cockpit 347+ 依赖 backports），sid 接受 sid/unstable，testing 只需系统代号。
+# 参数：$1 - DEB822 文件路径（可选，默认 APT_DEB822_FILE）
+# 返回：0 已就绪，1 未就绪或无法读取
+apt_source_ready() {
+  local file="${1:-${APT_DEB822_FILE:-}}"
+  [[ -n "$file" && -r "$file" ]] || return 1
+  declare -F apt_source_deb822_field &>/dev/null || return 1
+  declare -F get_system_codename &>/dev/null || return 1
+  local uri suites codename kind suite has_base=0 has_backports=0
+  uri=$(apt_source_deb822_field uris "$file" 2>/dev/null) || uri=""
+  [[ -n "$uri" ]] || return 1
+  suites=$(apt_source_deb822_field suites "$file" 2>/dev/null) || suites=""
+  [[ -n "$suites" ]] || return 1
+  codename=$(get_system_codename 2>/dev/null) || codename=""
+  [[ -n "$codename" ]] || return 1
+  kind=$(_apt_source_suite_kind "$codename")
+  local -a tokens=()
+  # 全局 IFS 是换行/制表符；套件列表以空格分隔，必须显式按空格拆分
+  IFS=' ' read -ra tokens <<< "$suites"
+  if [[ "$kind" == "sid" ]]; then
+    for suite in "${tokens[@]}"; do
+      [[ "$suite" == "sid" || "$suite" == "unstable" ]] && return 0
+    done
+    return 1
+  fi
+  for suite in "${tokens[@]}"; do
+    [[ "$suite" == "$codename" ]] && has_base=1
+    [[ "$suite" == "${codename}-backports" ]] && has_backports=1
+  done
+  [[ "$has_base" -eq 1 ]] || return 1
+  [[ "$kind" != "stable" || "$has_backports" -eq 1 ]]
+}
+
 # 当前生效的镜像站根地址（去掉 /debian 与 /debian-security 后缀），未配置时输出空
 apt_source_current_mirror() {
   local uri=""
