@@ -12,12 +12,12 @@ tmp/
 .DS_Store
 Thumbs.db
 
-# 维护者文档、变更日志、测试脚本与测试计划保存在仓库外同级 debnas-internal-docs/（不入库）；
+# 维护者文档、完整变更历史、测试脚本与测试计划保存在仓库外同级 debnas-internal-docs/（不入库）；
 # 仓库内保留同名占位目录时也忽略，避免误提交。
+# 仓库根 CHANGELOG.md 只保留最近发行版记录，需入库。
 CLAUDE.md
 docs/
 tests/
-CHANGELOG.md
 tests/reports/
 
 # 开发工具 / IDE 配置（不入库）

@@ -102,7 +102,7 @@ jobs:
         run: |
           set -euo pipefail
           : > release-notes.md
-          # CHANGELOG 由维护者在仓库外维护，可能不在 tag 工作树中；有对应段落时优先使用。
+          # 仓库根 CHANGELOG.md 保留正式发行版记录；存在对应段落时优先使用。
           if [[ -f CHANGELOG.md ]]; then
             awk -v t="$TAG" '
               index($0, "## [" t "]") == 1 { p = 1; next }

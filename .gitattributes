@@ -13,6 +13,8 @@
 /LATEST         export-ignore
 # 旧发布密钥目录不进用户包（T0 已不再分发 keys/）
 /keys           export-ignore
+# 发布说明来源文件，随仓库入库但不进入用户安装包
+/CHANGELOG.md   export-ignore
 
 # 强制源代码文件使用 LF：Windows 下 core.autocrlf=true 会让 git archive 输出 CRLF，
 # 在 Linux 上运行时 bash 会报 $'\r'。发布归档与平台分支归档都必须保持 LF。
