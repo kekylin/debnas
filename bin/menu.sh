@@ -166,7 +166,7 @@ show_project_intro() {
   printf '\n'
 }
 
-# 关于项目 → 更新脚本：只读检查版本指针，确认后调用 debnas update
+# 关于项目 → 更新脚本：只读检查版本指针，确认后按当前通道更新
 # 检查逻辑与 debnas check-update / debnas update 共用 release_check_latest
 handle_script_update() {
   local install_dir region
@@ -174,19 +174,12 @@ handle_script_update() {
   install_dir="$_DEBNAS_RESOLVED_INSTALL_DIR"
   region="$_DEBNAS_RESOLVED_REGION"
 
-  # 固定版本/分支安装不参与发布版更新检查
-  local channel transport
+  # 固定版本/分支也允许手动检测更新；升级时按原通道处理，不自动切换
+  local channel transport branch=""
   channel=$(installer_installed_channel "$install_dir")
-  case "$channel" in
-    pinned)
-      log_info "当前为固定版本安装（$(installer_marker_get "$install_dir" "tag")），不检查发布更新"
-      return 0
-      ;;
-    branch)
-      log_info "当前为分支安装（$(installer_marker_get "$install_dir" "branch")），不检查发布更新"
-      return 0
-      ;;
-  esac
+  if [[ "$channel" == "branch" ]]; then
+    branch=$(installer_marker_get "$install_dir" "branch")
+  fi
   if [[ "$region" == "cn" ]]; then transport="gitee"; else transport="github"; fi
 
   local tmp_dir
@@ -228,9 +221,25 @@ handle_script_update() {
       ;;
   esac
 
+  local update_hint="debnas update"
+  local -a update_args=(update)
+  local confirm_prompt="更新到 ${latest}？"
+  case "$channel" in
+    pinned)
+      update_hint="debnas update --tag ${latest}"
+      update_args+=(--tag "$latest")
+      confirm_prompt="更新到 ${latest}（保持固定版本）？"
+      ;;
+    branch)
+      update_hint="debnas update --branch ${branch}"
+      update_args+=(--branch "$branch")
+      confirm_prompt="更新分支 ${branch}？"
+      ;;
+  esac
+
   # 非交互环境：只报告，不擅自更新
   if [[ ! -t 0 ]]; then
-    log_info "非交互环境，仅检查不更新；如需更新请执行：debnas update"
+    log_info "非交互环境，仅检查不更新；如需更新请执行：${update_hint}"
     return 0
   fi
 
@@ -239,16 +248,19 @@ handle_script_update() {
   desc=""
   desc+="${c_reset}当前版本：${c_cyan}${current}${c_reset}"$'\n'
   desc+="${c_reset}最新版本：${c_cyan}${latest}${c_reset}"$'\n\n'
-  desc+="${c_dim}将下载发布包并校验 SHA256，更新过程中请勿关闭终端。${c_reset}"
-  answer=$(ui_confirm "更新到 ${latest}？" "$desc")
+  case "$channel" in
+    pinned) desc+="${c_dim}当前为固定版本安装，确认后将更新到 ${latest} 并保持固定版本。${c_reset}"$'\n' ;;
+    branch) desc+="${c_dim}当前为分支安装，确认后将重新下载分支 ${branch}（不做完整性校验）。${c_reset}"$'\n' ;;
+    *) desc+="${c_dim}将下载发布包并校验 SHA256，更新过程中请勿关闭终端。${c_reset}"$'\n' ;;
+  esac
+  answer=$(ui_confirm "$confirm_prompt" "$desc")
   if [[ "$answer" != "0" ]]; then
     log_info "已取消更新"
     return 0
   fi
 
   log_info "开始更新到 ${latest}"
-  # 不带 --tag：stable 通道继续跟随 LATEST，避免把稳定通道写成固定版本
-  if bash "${_DEBNAS_ROOT}/bin/debnas" update; then
+  if bash "${_DEBNAS_ROOT}/bin/debnas" "${update_args[@]}"; then
     update_check_cache_clear
     _UI_UPDATE_HINT=""
     log_info "更新完成，重新进入 DebNAS 后使用新版本"

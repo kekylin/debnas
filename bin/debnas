@@ -312,19 +312,9 @@ cmd_check_update() {
 	install_dir="$_DEBNAS_RESOLVED_INSTALL_DIR"
 	region="$_DEBNAS_RESOLVED_REGION"
 
-	# 固定版本/分支安装不参与发布版更新检查
+	# 所有通道都可手动检测发布更新；固定版本/分支升级需用户显式指定目标（不自动升级）
 	local channel transport
 	channel=$(installer_installed_channel "$install_dir")
-	case "$channel" in
-		pinned)
-			log_info "当前为固定版本安装（$(installer_marker_get "$install_dir" "tag")），不检查发布更新"
-			return 0
-			;;
-		branch)
-			log_info "当前为分支安装（$(installer_marker_get "$install_dir" "branch")），不检查发布更新"
-			return 0
-			;;
-	esac
 	if [[ "$region" == "cn" ]]; then transport="gitee"; else transport="github"; fi
 
 	local tmp_dir
@@ -348,7 +338,17 @@ cmd_check_update() {
 			return 0
 			;;
 		1)
-			log_warning "发现新版本：${latest}，可用 debnas update 更新"
+			case "$channel" in
+				pinned)
+					log_warning "发现新版本：${latest}，可用 debnas update --tag ${latest} 更新（不会自动升级）"
+					;;
+				branch)
+					log_warning "发现新版本：${latest}，可用 debnas update --branch $(installer_marker_get "$install_dir" "branch") 更新分支（不会自动升级）"
+					;;
+				*)
+					log_warning "发现新版本：${latest}，可用 debnas update 更新"
+					;;
+			esac
 			return 1
 			;;
 	esac
