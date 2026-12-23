@@ -1,5 +1,15 @@
 # Changelog
 
+## [v1.0.2] - 2026-12-23
+
+### Changed
+- 固定版本与分支安装支持手动检测发布更新：`debnas check-update` 与菜单「关于项目 → 更新脚本」发现新版本后由用户确认是否升级；固定版本保持固定版本，分支保持原分支，不自动升级
+- GitHub Actions 工作流升级到 Node.js 24 版本（`actions/checkout` v7.0.1、`actions/upload-artifact` v7.0.2、`actions/download-artifact` v8.0.2）
+
+### Fixed
+- 修复菜单「关于项目 → 更新脚本」更新 stable/latest 安装后被误写成固定版本、之后不再检查发布更新的问题
+- 修复 Gitee 发行版说明更新失败及发布说明不同步的问题：仓库根 `CHANGELOG.md` 纳入正式发行版记录，`tools/publish-gitee.sh` 更新发行版时补充 `tag_name`，Gitee 发布任务使用 main 分支工具脚本
+
 ## [v1.0.1] - 2026-12-23
 
 ### Changed
