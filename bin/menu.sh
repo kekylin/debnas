@@ -230,7 +230,7 @@ handle_script_update() {
 
   # 非交互环境：只报告，不擅自更新
   if [[ ! -t 0 ]]; then
-    log_info "非交互环境，仅检查不更新；如需更新请执行：debnas update --tag ${latest}"
+    log_info "非交互环境，仅检查不更新；如需更新请执行：debnas update"
     return 0
   fi
 
@@ -247,7 +247,8 @@ handle_script_update() {
   fi
 
   log_info "开始更新到 ${latest}"
-  if bash "${_DEBNAS_ROOT}/bin/debnas" update --tag "$latest"; then
+  # 不带 --tag：stable 通道继续跟随 LATEST，避免把稳定通道写成固定版本
+  if bash "${_DEBNAS_ROOT}/bin/debnas" update; then
     update_check_cache_clear
     _UI_UPDATE_HINT=""
     log_info "更新完成，重新进入 DebNAS 后使用新版本"
