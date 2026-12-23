@@ -2,7 +2,10 @@ name: Release
 
 # 发布流程（T0 平台信任模式）：
 #   tag push（v*）→ CI 门禁 → 构建 3 个产物 → GitHub Release → Gitee 发行版
-#   → 双平台下载核验 → 正式版最后提交 LATEST（并快进推送 Gitee main）。
+#   → 双平台下载核验 → 正式版一次收尾提交（更新 LATEST + main 切为 latest 通道，带 [skip ci]）
+#   → 快进推送 Gitee main。
+#
+# 收尾任务只升不降且幂等：旧 tag 重跑不会降级 main 通道，重复运行无差异时不产生额外提交。
 #
 # 需要在仓库 Settings 中准备：
 #   Environment: release（建议配置 required reviewers）
@@ -267,8 +270,8 @@ jobs:
           (cd gitee && sha256sum --check --strict --status SHA256SUMS)
           echo "[OK] GitHub 与 Gitee 的 3 个附件一致，SHA256SUMS 校验通过"
 
-  latest-pointer:
-    name: Update LATEST
+  finalize-main:
+    name: Finalize main channel
     needs: [meta, verify-downloads]
     if: needs.meta.outputs.prerelease != 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     runs-on: ubuntu-latest
@@ -293,7 +296,7 @@ jobs:
         shell: bash
         run: test -s latest/LATEST
 
-      - name: Commit and push LATEST
+      - name: Update LATEST and main latest channel
         shell: bash
         env:
           TAG: ${{ needs.meta.outputs.tag }}
@@ -301,7 +304,7 @@ jobs:
           set -euo pipefail
           current=$(cat LATEST 2>/dev/null || true)
           if [[ -n "$current" && "$current" != "$TAG" ]] && ! bash tools/release.sh --is-newer "$TAG" "$current"; then
-            echo "[INFO] LATEST 当前为 ${current}，不低于 ${TAG}；保持当前版本指针"
+            echo "[INFO] LATEST 当前为 ${current}，不低于 ${TAG}；保持 main 通道不变"
             exit 0
           fi
           cp latest/LATEST LATEST
@@ -309,15 +312,16 @@ jobs:
             echo "[FAIL] LATEST 内容不是 ${TAG}"
             exit 1
           }
-          git add LATEST
-          if git diff --cached --quiet -- LATEST; then
-            echo "[INFO] LATEST 已指向 ${TAG}"
-          else
-            git config user.name "debnas-release-bot"
-            git config user.email "release-bot@users.noreply.github.com"
-            git commit -m "chore(release): LATEST → ${TAG}"
-            git push origin main
+          bash tools/release.sh --channel latest "$TAG"
+          git add LATEST install.sh lib/system/args.sh README.md
+          if git diff --cached --quiet; then
+            echo "[INFO] main 已是 latest 通道且 LATEST 指向 ${TAG}"
+            exit 0
           fi
+          git config user.name "debnas-release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+          git commit -m "chore(release): LATEST → ${TAG}，main 通道切换为 latest [skip ci]"
+          git push origin main
 
       - name: Fast-forward Gitee main
         shell: bash

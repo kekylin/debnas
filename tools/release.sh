@@ -3,7 +3,7 @@
 #
 # 用法:
 #   bash tools/release.sh --bump <tag>             # tag 提交：install.sh 设为 pinned + tag，args.sh/README 同步
-#   bash tools/release.sh --channel latest <tag>   # main 提交：install.sh 设为 latest + 回退 <tag>，README 指向 main
+#   bash tools/release.sh --channel latest <tag>   # main 提交：install.sh 设为 latest + 回退 <tag>，README 指向 main（发布收尾任务自动调用）
 #   bash tools/release.sh --sync-verify            # 把 lib/system/installer.sh 的共用区块同步到 install.sh
 #   bash tools/release.sh --sync-download          # 同上（下载/解压区块）；两个参数同步全部共用区块
 #   bash tools/release.sh --is-newer <tag> <current>  # 仅比较两个正式版本，前者更高返回 0
@@ -40,13 +40,13 @@
 #      git commit -am "chore(release): vX.Y.Z"
 #      git tag -a vX.Y.Z -m "vX.Y.Z"
 # 4. 推送 tag 后，release.yml 自动执行完整门禁、构建 3 个产物、发布
-#    GitHub/Gitee、双平台下载核验，并在正式版本上快进提交 LATEST、同步 Gitee main。
-#    不要同时手工创建同名 Release、上传附件或提交 LATEST，以免与工作流竞争。
+#    GitHub/Gitee、双平台下载核验；正式版再由收尾任务在同一提交中更新 LATEST、
+#    执行 tools/release.sh --channel latest <tag> 把 main 切为 latest 通道（带 [skip ci]），
+#    并快进推送 Gitee main。收尾只升不降且幂等，重跑不会产生额外提交。
+#    不要同时手工创建同名 Release、上传附件、提交 LATEST 或切 main 通道，以免与工作流竞争。
 # 5. 本地 bash tools/release.sh <tag> 仅用于预览/自检（产物在 dist/<tag>/）；
 #    它生成的 LATEST 不应手工推送代替工作流的受保护更新。
-# 6. 正式版发布后，维护者按需把 main 通道切到 latest：
-#      bash tools/release.sh --channel latest vX.Y.Z
-#      git commit -am "chore(release): main 通道 → latest" && git push
+# 6. 仅在需要人工修复 main 通道时，才手工执行 --channel latest 并提交推送。
 #    预发布版本（任何带后缀的 tag）不生成 LATEST，也不更新 main 通道。
 #
 # ==================== 预发布 ====================
@@ -365,8 +365,8 @@ build_release() {
 $(ls -l "$outdir")
 
 正式发布请提交并推送附注 tag，由 GitHub Actions 的 release.yml 自动完成：
-门禁 → 构建 3 个附件 → GitHub/Gitee 发布 → 双平台下载核验 → LATEST（只升不降）与 Gitee main 快进。
-本地构建仅用于自检/预览；不要手工创建同名 Release、上传附件或推送 LATEST，以免与工作流竞争。
+门禁 → 构建 3 个附件 → GitHub/Gitee 发布 → 双平台下载核验 → 正式版收尾提交（LATEST + main 切为 latest 通道）并快进 Gitee main。
+本地构建仅用于自检/预览；不要手工创建同名 Release、上传附件、推送 LATEST 或切 main 通道，以免与工作流竞争。
 EOF
 }
 
