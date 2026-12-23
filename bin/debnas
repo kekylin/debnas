@@ -208,7 +208,7 @@ cmd_update() {
 			fi
 			tag="$want_tag"
 		else
-			# 最新版本号来自 main 分支 LATEST；自动发现的版本只允许升级不允许降级
+			# 最新版本号来自 main 分支 install.sh 的 DEBNAS_RELEASE_TAG；自动发现的版本只允许升级不允许降级
 			# （显式 --tag 可降级），防重放旧指针
 			local rel_rc=0
 			release_check_latest "$install_dir" "$tmp_dir" "$region" "$transport" || rel_rc=$?
@@ -223,7 +223,7 @@ cmd_update() {
 				2)
 					case "${_REL_ERROR:-}" in
 						invalid)
-							log_error "版本指针 LATEST 内容非法或无法解析，拒绝自动更新（可用 --tag <版本> 指定）"
+							log_error "main 分支 install.sh 的版本内容非法或无法解析，拒绝自动更新（可用 --tag <版本> 指定）"
 							;;
 						older)
 							log_error "远端最新版本 ${tag} 低于已安装版本 ${installed_tag}，拒绝自动降级（如确需降级请用 --tag ${tag}）"
@@ -305,7 +305,7 @@ cmd_update() {
 # 用法：debnas check-update
 # 输出：当前版本 / 最新版本 / 结论
 # 退出码：0=已是最新  1=有新版本  2=检查失败（指针非法 / 网络不可达 / 指针回放）
-# 说明：只读版本指针，不下载发布包、不持部署锁、不修改安装目录
+# 说明：只读最新版本号，不下载发布包、不持部署锁、不修改安装目录
 cmd_check_update() {
 	local install_dir region
 	resolve_release_context

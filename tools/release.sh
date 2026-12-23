@@ -7,7 +7,7 @@
 #   bash tools/release.sh --sync-verify            # 把 lib/system/installer.sh 的共用区块同步到 install.sh
 #   bash tools/release.sh --sync-download          # 同上（下载/解压区块）；两个参数同步全部共用区块
 #   bash tools/release.sh --is-newer <tag> <current>  # 仅比较两个正式版本，前者更高返回 0
-#   bash tools/release.sh <tag>                    # 构建发布产物到 dist/<tag>/ 并自检；正式版生成 LATEST
+#   bash tools/release.sh <tag>                    # 构建发布产物到 dist/<tag>/ 并自检
 #
 # 发布前可选检查（维护者本地）:
 #   bash tools/check-docs.sh                       # 核对 docs/ 中的模块/库/测试计数与实际一致
@@ -19,11 +19,10 @@
 #
 # 版本通道：
 #   pinned = tag 内 install.sh，固定安装 DEBNAS_RELEASE_TAG；
-#   latest = main 分支 install.sh，优先读取签名无关的纯文本 LATEST，失败时回退到 DEBNAS_RELEASE_TAG。
+#   latest = main 分支 install.sh，读取其中的 DEBNAS_RELEASE_TAG（由发布工作流收尾更新）。
 #
-# 版本指针：仓库根的 LATEST（一行 tag，纯文本，不签名）。debnas update 从 main 分支 raw 地址取它，
-#   与已安装版本比较；取不到时回退读 main 分支 install.sh 的 DEBNAS_RELEASE_TAG（只升不降）。
-#   LATEST 不进发布包（.gitattributes export-ignore）：tag 打出来时仓库里的 LATEST 还是上一个版本。
+# 最新稳定版本号只保存在 main 分支 install.sh 的 DEBNAS_RELEASE_TAG 中，不单独维护 LATEST 文件。
+# debnas update 从 main 分支 raw 地址读取该脚本并解析版本号（只解析文本，不执行），与已安装版本比较（只升不降）。
 #
 # T0 平台信任模式：不生成 GPG 签名。发布产物只有 3 个：
 #   debnas-<tag>.tar.gz、install.sh、SHA256SUMS。
@@ -40,17 +39,17 @@
 #      git commit -am "chore(release): vX.Y.Z"
 #      git tag -a vX.Y.Z -m "vX.Y.Z"
 # 4. 推送 tag 后，release.yml 自动执行完整门禁、构建 3 个产物、发布
-#    GitHub/Gitee、双平台下载核验；正式版再由收尾任务在同一提交中更新 LATEST、
-#    执行 tools/release.sh --channel latest <tag> 把 main 切为 latest 通道（带 [skip ci]），
+#    GitHub/Gitee、双平台下载核验；正式版再由收尾任务在同一提交中执行
+#    tools/release.sh --channel latest <tag> 把 main 切为 latest 通道（更新 DEBNAS_RELEASE_TAG，带 [skip ci]），
 #    并快进推送 Gitee main。收尾只升不降且幂等，重跑不会产生额外提交。
-#    不要同时手工创建同名 Release、上传附件、提交 LATEST 或切 main 通道，以免与工作流竞争。
+#    不要同时手工创建同名 Release、上传附件或切 main 通道，以免与工作流竞争。
 # 5. 本地 bash tools/release.sh <tag> 仅用于预览/自检（产物在 dist/<tag>/）；
-#    它生成的 LATEST 不应手工推送代替工作流的受保护更新。
+#    它不修改 main 通道，不能代替工作流的受保护更新。
 # 6. 仅在需要人工修复 main 通道时，才手工执行 --channel latest 并提交推送。
-#    预发布版本（任何带后缀的 tag）不生成 LATEST，也不更新 main 通道。
+#    预发布版本（任何带后缀的 tag）不更新 main 通道。
 #
 # ==================== 预发布 ====================
-# 预发布 tag（如 v1.0.0-rc.1）同样用 --bump + 附注 tag 构建；它不生成 LATEST，
+# 预发布 tag（如 v1.0.0-rc.1）同样用 --bump + 附注 tag 构建；
 # 测试者用 --tag 或 tag 下的 install.sh 安装。main 的 latest 通道保持上一个正式版。
 
 set -euo pipefail
@@ -61,13 +60,11 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 INSTALL_SH="${REPO_ROOT}/install.sh"
 README_MD="${REPO_ROOT}/README.md"
 ARGS_SH="${REPO_ROOT}/lib/system/args.sh"
-LATEST_FILE="${REPO_ROOT}/LATEST"
 LIB_INSTALLER="${REPO_ROOT}/lib/system/installer.sh"
 
 _msg()  { printf "[%s] %s\n" "$1" "$2" >&2; }
 info()  { _msg "INFO" "$1"; }
 ok()    { _msg "OK" "$1"; }
-warn()  { _msg "WARNING" "$1"; }
 die()   { _msg "FAIL" "$1"; exit 1; }
 
 _TMP=""
@@ -238,34 +235,16 @@ channel_latest() {
   set_install_channel "$tag" "latest"
   set_args_version "$tag"
   set_readme_urls "main"
-  ok "main 分支已设为 latest 通道，回退版本 ${tag}；README 安装命令指向 main"
+  ok "main 分支已设为 latest 通道，最新稳定版本 ${tag}；README 安装命令指向 main"
 }
 
-# ==================== 版本指针 LATEST ====================
-
-# 正式版本（v1.2.3 / 2026.11.0）；带 -rc1、~beta 等后缀的预发布版本不生成 LATEST
-is_stable_tag() {
-  [[ "${1:-}" =~ ^[vV]?[0-9]+(\.[0-9]+)*$ ]]
-}
+# ==================== 版本比较 ====================
 
 # $1 是否高于 $2（仅用于正式版本号）
 _version_gt() {
   local a="${1#[vV]}" b="${2#[vV]}"
   [[ "$a" != "$b" ]] || return 1
   [[ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n 1)" == "$a" ]]
-}
-
-# 生成纯文本 LATEST；已有更高版本时不动
-write_latest() {
-  local tag="$1" cur=""
-  valid_tag "$tag" || die "非法的 tag: ${tag}"
-  [[ -f "$LATEST_FILE" ]] && cur=$(head -n 1 "$LATEST_FILE")
-  if [[ -n "$cur" && "$cur" != "$tag" ]] && ! _version_gt "$tag" "$cur"; then
-    warn "LATEST 当前为 ${cur}，不低于 ${tag}，未改动"
-    return 0
-  fi
-  printf '%s\n' "$tag" > "$LATEST_FILE"
-  ok "已生成 LATEST（${tag}）"
 }
 
 # ==================== 构建发布 ====================
@@ -276,7 +255,7 @@ build_release() {
   need_cmd git tar sha256sum awk grep find sort cmp
   cd "$REPO_ROOT"
   git rev-parse --git-dir &>/dev/null || die "${REPO_ROOT} 不是 git 仓库"
-  [[ -z "$(git status --porcelain -- . ':(exclude)LATEST')" ]] || die "工作区不干净，请先提交或暂存修改（git status）"
+  [[ -z "$(git status --porcelain)" ]] || die "工作区不干净，请先提交或暂存修改（git status）"
   git rev-parse -q --verify "refs/tags/${tag}" >/dev/null || die "tag 不存在: ${tag}"
   [[ "$(git cat-file -t "refs/tags/${tag}")" == "tag" ]] || die "${tag} 不是附注 tag（请用 git tag -a ${tag}）"
 
@@ -320,7 +299,7 @@ build_release() {
   grep -qx 'debnas/bin/debnas' <<<"$list" || die "归档内容异常：缺少 debnas/bin/debnas"
   grep -qx 'debnas/install.sh' <<<"$list" || die "归档内容异常：缺少 debnas/install.sh"
   grep -qx 'debnas/lib/system/installer.sh' <<<"$list" || die "归档内容异常：缺少 debnas/lib/system/installer.sh"
-  if grep -Eq '^debnas/(tests|tools|docs|\.github|keys)/|^debnas/(\.gitattributes|\.gitignore|CLAUDE\.md|LATEST|LATEST\.asc)$' <<<"$list"; then
+  if grep -Eq '^debnas/(tests|tools|docs|\.github|keys)/|^debnas/(\.gitattributes|\.gitignore|CLAUDE\.md)$' <<<"$list"; then
     die "归档包含不应发布的路径（检查 .gitattributes 的 export-ignore）"
   fi
 
@@ -352,21 +331,14 @@ build_release() {
     || die "自检失败：产物无法通过 tag 内 install.sh 的验证"
   ok "自检通过"
 
-  # 版本指针：正式版本生成 LATEST（工作区文件，待附件上传后再提交推送）
-  if is_stable_tag "$tag"; then
-    write_latest "$tag"
-  else
-    info "${tag} 是预发布版本，不生成 LATEST"
-  fi
-
   cat >&2 <<EOF
 
 ========== 本地预览产物 ==========
 $(ls -l "$outdir")
 
 正式发布请提交并推送附注 tag，由 GitHub Actions 的 release.yml 自动完成：
-门禁 → 构建 3 个附件 → GitHub/Gitee 发布 → 双平台下载核验 → 正式版收尾提交（LATEST + main 切为 latest 通道）并快进 Gitee main。
-本地构建仅用于自检/预览；不要手工创建同名 Release、上传附件、推送 LATEST 或切 main 通道，以免与工作流竞争。
+门禁 → 构建 3 个附件 → GitHub/Gitee 发布 → 双平台下载核验 → 正式版收尾提交（main 切为 latest 通道并更新 DEBNAS_RELEASE_TAG）并快进 Gitee main。
+本地构建仅用于自检/预览；不要手工创建同名 Release、上传附件或切 main 通道，以免与工作流竞争。
 EOF
 }
 

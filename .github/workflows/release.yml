@@ -2,7 +2,7 @@ name: Release
 
 # 发布流程（T0 平台信任模式）：
 #   tag push（v*）→ CI 门禁 → 构建 3 个产物 → GitHub Release → Gitee 发行版
-#   → 双平台下载核验 → 正式版一次收尾提交（更新 LATEST + main 切为 latest 通道，带 [skip ci]）
+#   → 双平台下载核验 → 正式版一次收尾提交（main 切为 latest 通道并更新 DEBNAS_RELEASE_TAG，带 [skip ci]）
 #   → 快进推送 Gitee main。
 #
 # 收尾任务只升不降且幂等：旧 tag 重跑不会降级 main 通道，重复运行无差异时不产生额外提交。
@@ -92,7 +92,7 @@ jobs:
             exit 1
           }
 
-      - name: Build, self-check and generate LATEST
+      - name: Build and self-check
         shell: bash
         env:
           TAG: ${{ needs.meta.outputs.tag }}
@@ -142,12 +142,6 @@ jobs:
           name: release-assets-${{ needs.meta.outputs.tag }}
           path: dist/${{ needs.meta.outputs.tag }}
           if-no-files-found: error
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: latest-${{ needs.meta.outputs.tag }}
-          path: LATEST
-          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -286,41 +280,30 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_BOT_TOKEN }}
 
-      # 必须先 checkout 再下载 artifact：checkout 默认会清理未跟踪文件，若先下载 latest/ 会被清掉。
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: latest-${{ needs.meta.outputs.tag }}
-          path: latest
-
-      - name: Check LATEST artifact
-        shell: bash
-        run: test -s latest/LATEST
-
-      - name: Update LATEST and main latest channel
+      - name: Update main latest channel
         shell: bash
         env:
           TAG: ${{ needs.meta.outputs.tag }}
         run: |
           set -euo pipefail
-          current=$(cat LATEST 2>/dev/null || true)
+          current=$(sed -n 's/^readonly DEBNAS_RELEASE_TAG="\([^"]*\)"$/\1/p' install.sh | head -n 1)
           if [[ -n "$current" && "$current" != "$TAG" ]] && ! bash tools/release.sh --is-newer "$TAG" "$current"; then
-            echo "[INFO] LATEST 当前为 ${current}，不低于 ${TAG}；保持 main 通道不变"
+            echo "[INFO] main 当前版本 ${current}，不低于 ${TAG}；保持 main 通道不变"
             exit 0
           fi
-          cp latest/LATEST LATEST
-          [[ "$(cat LATEST)" == "$TAG" ]] || {
-            echo "[FAIL] LATEST 内容不是 ${TAG}"
+          bash tools/release.sh --channel latest "$TAG"
+          [[ "$(sed -n 's/^readonly DEBNAS_RELEASE_TAG="\([^"]*\)"$/\1/p' install.sh | head -n 1)" == "$TAG" ]] || {
+            echo "[FAIL] main install.sh 的 DEBNAS_RELEASE_TAG 不是 ${TAG}"
             exit 1
           }
-          bash tools/release.sh --channel latest "$TAG"
-          git add LATEST install.sh lib/system/args.sh README.md
+          git add install.sh lib/system/args.sh README.md
           if git diff --cached --quiet; then
-            echo "[INFO] main 已是 latest 通道且 LATEST 指向 ${TAG}"
+            echo "[INFO] main 已是 latest 通道且版本指向 ${TAG}"
             exit 0
           fi
           git config user.name "debnas-release-bot"
           git config user.email "release-bot@users.noreply.github.com"
-          git commit -m "chore(release): LATEST → ${TAG}，main 通道切换为 latest [skip ci]"
+          git commit -m "chore(release): main 通道切换为 ${TAG} [skip ci]"
           git push origin main
 
       - name: Fast-forward Gitee main

@@ -17,10 +17,10 @@ readonly DEBNAS_RELEASE_CN_BASE="https://gitee.com/kekylin/debnas/releases/downl
 # 分支归档（仅 --branch 调试安装使用，内容不做任何校验）
 readonly DEBNAS_BRANCH_GLOBAL_BASE="https://github.com/kekylin/debnas/archive/refs/heads"
 readonly DEBNAS_BRANCH_CN_BASE="https://gitee.com/kekylin/debnas/repository/archive"
-# main 分支 raw 地址：取"最新稳定版本"指针 LATEST（一行 tag；T0 平台信任模式下不签名）
+# main 分支 raw 地址：最新稳定版本号来自 main 分支 install.sh 中的 DEBNAS_RELEASE_TAG
+# （发布工作流收尾时更新）；只读取版本号，不执行远端脚本。
 readonly DEBNAS_RAW_GLOBAL_BASE="https://github.com/kekylin/debnas/raw/main"
 readonly DEBNAS_RAW_CN_BASE="https://gitee.com/kekylin/debnas/raw/main"
-# main 分支的 install.sh：取不到 LATEST 时的回退来源，只读取其中的 DEBNAS_RELEASE_TAG。
 # 代码包仍须通过 SHA256SUMS 校验，且 cmd_update 对自动发现的版本做防降级检查。
 readonly DEBNAS_INSTALLER_GLOBAL_URL="${DEBNAS_RAW_GLOBAL_BASE}/install.sh"
 readonly DEBNAS_INSTALLER_CN_URL="${DEBNAS_RAW_CN_BASE}/install.sh"
@@ -124,63 +124,33 @@ installer_download_branch() {
   fi
 }
 
-# 读取并校验"最新稳定版本"指针：LATEST 只允许一行合法 tag
-# 参数：$1 - 含 LATEST 的目录
-# 输出：tag；返回：0 通过，1 内容无效
-installer_verify_latest() {
-  local dir="$1" tag
-  if ! tag=$(release_read_latest "${dir}/LATEST"); then
-    _release_fail "最新版本信息内容无效（应为一行发布版本号）"
-    return 1
-  fi
-  echo "$tag"
-}
-
 # 查询最新稳定版本号
-# 优先取 main 分支的 LATEST（同一来源取齐）；取不到时回退读取 main 分支 install.sh 中的
-# DEBNAS_RELEASE_TAG。两种来源都只是"候选版本号"：调用方仍须做防降级检查，
-# 代码包仍须通过 SHA256SUMS 校验。
+# 读取 main 分支 install.sh 中的 DEBNAS_RELEASE_TAG（发布工作流收尾时更新）；只解析文本，不执行脚本。
+# 该版本号只是"候选版本号"：调用方仍须做防降级检查，代码包仍须通过 SHA256SUMS 校验。
 # 参数：$1 - region  $2 - 临时工作目录  [$3 - transport gitee|github]
-# 输出：tag；返回：0 成功，1 取不到，2 指针存在但内容非法（调用方应拒绝自动更新）
+# 输出：tag；返回：0 成功，1 取不到，2 已取到 install.sh 但版本号缺失/非法（调用方应拒绝自动更新）
 installer_latest_tag() {
   local region="$1" workdir="$2" transport="${3:-}"
   local file="${workdir}/install.sh.remote" tag
   transport=$(_installer_transport "$region" "$transport")
   # 默认 30s × 3 次；后台静默检查会调小（DEBNAS_FETCH_TIMEOUT / DEBNAS_FETCH_TRIES）
-  local tmo="${DEBNAS_FETCH_TIMEOUT:-30}" tries="${DEBNAS_FETCH_TRIES:-3}"
-  local -a bases=("$DEBNAS_RAW_GLOBAL_BASE" "$DEBNAS_RAW_CN_BASE")
-  [[ "$transport" == "gitee" ]] && bases=("$DEBNAS_RAW_CN_BASE" "$DEBNAS_RAW_GLOBAL_BASE")
-  local base got=0 ptr="${workdir}/latest.d"
-  mkdir -p -- "$ptr" || return 1
-  for base in "${bases[@]}"; do
-    rm -f -- "${ptr:?}/LATEST"
-    if wget -q --timeout="$tmo" --tries="$tries" -O "${ptr}/LATEST" "${base}/LATEST" 2>/dev/null \
-        && [[ -s "${ptr}/LATEST" ]]; then
-      got=1
-      break
-    fi
-  done
-  if (( got == 1 )); then
-    if tag=$(installer_verify_latest "$ptr"); then
-      rm -rf -- "${ptr:?}"
-      echo "$tag"
-      return 0
-    fi
-    rm -rf -- "${ptr:?}"
-    _release_quiet || log_error "最新版本信息内容非法（LATEST 应为一行发布版本号）"
-    return 2
-  fi
-  rm -rf -- "${ptr:?}"
-  _release_quiet || log_warning "未取到 LATEST，回退读取 main 分支 install.sh 中的版本号（该来源只用于回退发现版本）"
   if [[ "$transport" == "gitee" ]]; then
     installer_fetch "$file" "$DEBNAS_INSTALLER_CN_URL" "$DEBNAS_INSTALLER_GLOBAL_URL" || return 1
   else
     installer_fetch "$file" "$DEBNAS_INSTALLER_GLOBAL_URL" "$DEBNAS_INSTALLER_CN_URL" || return 1
   fi
   tag=$(sed -n 's/^readonly DEBNAS_RELEASE_TAG="\([^"]*\)"$/\1/p' "$file" | head -n 1)
-  rm -f -- "${file:?}"
-  installer_valid_tag "$tag" || return 1
+  rm -f -- "$file"
+  if [[ -z "$tag" ]]; then
+    _release_quiet || log_error "main 分支 install.sh 缺少有效的 DEBNAS_RELEASE_TAG，拒绝自动更新"
+    return 2
+  fi
+  if ! installer_valid_tag "$tag"; then
+    _release_quiet || log_error "main 分支 install.sh 的 DEBNAS_RELEASE_TAG 内容非法，拒绝自动更新"
+    return 2
+  fi
   echo "$tag"
+  return 0
 }
 
 # installer_version_lt 的实现在文件上方（包装 DEBNAS-RELEASE-VERIFY 区块的 release_version_lt）
@@ -283,12 +253,12 @@ installer_region_set() {
   installer_marker_write "$dir" "$tag" "$branch" "$source" "$channel" "$region" "$via"
 }
 
-# 版本检测（只读）：读取 main 分支的 LATEST 指针，再与已安装版本比较
+# 版本检测（只读）：读取 main 分支 install.sh 的 DEBNAS_RELEASE_TAG，再与已安装版本比较
 # 参数：$1 - 安装目录（含 RELEASE）  $2 - 临时工作目录  $3 - region（cn|global）  [$4 - transport]
 # 输出：_REL_INSTALLED_TAG（已安装版本）、_REL_LATEST_TAG（远端最新版本）、
 #       _REL_ERROR（失败原因：invalid|unavailable|older）
 # 返回：0=已是最新  1=有新版本  2=检查失败（原因见 _REL_ERROR）
-# 说明：只读取与下载版本指针，不下载发布包、不持部署锁、不修改安装目录
+# 说明：只读取最新版本号，不下载发布包、不持部署锁、不修改安装目录
 release_check_latest() {
   local install_dir="$1" workdir="$2" region="${3:-cn}" transport="${4:-}"
   _REL_INSTALLED_TAG=""
@@ -302,7 +272,7 @@ release_check_latest() {
   fi
   tag=$(installer_latest_tag "$region" "$workdir" "$transport") || rc=$?
   if [[ "$rc" -ne 0 ]]; then
-    # 2=指针存在但内容非法，1=根本取不到（网络不可达/尚未发布）
+    # 2=版本号缺失/非法，1=根本取不到（网络不可达/尚未发布）
     if [[ "$rc" -eq 2 ]]; then
       _REL_ERROR="invalid"
     else
@@ -325,10 +295,10 @@ release_check_latest() {
 release_check_error_text() {
   case "${1:-}" in
     invalid)
-      printf '%s\n' "版本指针 LATEST 内容非法或无法解析，拒绝自动更新"
+      printf '%s\n' "main 分支 install.sh 的版本内容非法或无法解析，拒绝自动更新"
       ;;
     older)
-      printf '%s\n' "远端版本 ${2:-未知} 低于当前版本 ${3:-未知}（可能是指针回放），未计为可更新"
+      printf '%s\n' "远端版本 ${2:-未知} 低于当前版本 ${3:-未知}（可能是旧版本信息），未计为可更新"
       ;;
     *)
       printf '%s\n' "无法获取最新版本号（网络不可达，或维护者尚未发布版本）"
@@ -429,7 +399,7 @@ update_check_spawn() {
   local -a detach=(setsid)
   command -v setsid &>/dev/null || detach=(env)
   # 子进程自己拿锁：拿不到说明已有检查在跑，直接退出。
-  # 只取版本指针，用短超时（5s × 1 次），网络不可达时尽快结束，不影响下次启动再试
+  # 只取最新版本号，用短超时（5s × 1 次），网络不可达时尽快结束，不影响下次启动再试
   ( "${detach[@]}" bash -c '
       export DEBNAS_FETCH_TIMEOUT=5 DEBNAS_FETCH_TRIES=1
       source "$1/lib/bootstrap.sh" || exit 0
@@ -475,19 +445,6 @@ release_valid_branch() {
   local b="${1:-}"
   [[ "$b" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || return 1
   [[ "$b" != *..* && "$b" != */ && "$b" != *//* ]]
-}
-
-# 读取 LATEST：必须恰好一行非空内容，且为合法 tag
-# 参数：$1 - LATEST 文件
-# 输出：tag；返回：0 成功，1 文件缺失/多行/内容非法
-release_read_latest() {
-  local file="${1:-}" tag lines
-  [[ -s "$file" ]] || return 1
-  lines=$(grep -cve '^[[:space:]]*$' "$file" 2>/dev/null || true)
-  [[ "$lines" -eq 1 ]] || return 1
-  tag=$(head -n 1 "$file" | tr -d '\r')
-  release_valid_tag "$tag" || return 1
-  printf '%s\n' "$tag"
 }
 
 # 版本比较：$1 < $2 时返回 0（数字部分按 sort -V 语义，v3.10.0 > v3.9.0）
@@ -597,7 +554,7 @@ _release_msg() {
 
 # 下载单个文件（主源失败自动切换备用源）
 # 参数：$1 - 输出文件  $2 - 主源 URL  $3 - 备用源 URL
-#       [$4 - 超时秒  $5 - 重试次数  $6 - 1=始终安静（不输出 wget 连接/进度信息，用于 LATEST 等小文件探测）]
+#       [$4 - 超时秒  $5 - 重试次数  $6 - 1=始终安静（不输出 wget 连接/进度信息，用于安静探测等场景）]
 # 返回：0 成功，1 失败（失败时删除输出文件）
 release_fetch() {
   local out="$1" primary_url="$2" fallback_url="$3"

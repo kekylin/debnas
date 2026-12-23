@@ -47,15 +47,11 @@ readonly RELEASE_CN_BASE="https://gitee.com/kekylin/debnas/releases/download"
 # 分支归档（仅 --branch 调试安装使用，内容不做任何校验）
 readonly BRANCH_GLOBAL_BASE="https://github.com/kekylin/debnas/archive/refs/heads"
 readonly BRANCH_CN_BASE="https://gitee.com/kekylin/debnas/repository/archive"
-# main 分支 raw 地址：取最新稳定版本指针 LATEST（T0 模式不签名）
-readonly RAW_GLOBAL_BASE="https://github.com/kekylin/debnas/raw/main"
-readonly RAW_CN_BASE="https://gitee.com/kekylin/debnas/raw/main"
-
 # 发布通道：
-#   latest = main 分支脚本，优先读取 LATEST，失败时回退到 DEBNAS_RELEASE_TAG
+#   latest = main 分支脚本，安装其内置的 DEBNAS_RELEASE_TAG（由发布工作流更新）
 #   pinned = tag 内脚本（由 tools/release.sh --bump 生成），固定安装 DEBNAS_RELEASE_TAG
 readonly DEBNAS_RELEASE_CHANNEL="latest"
-# 回退安装的稳定版本（由 tools/release.sh 更新，勿手改）
+# 最新稳定版本（main 分支由发布工作流更新，tag 内由 --bump 固定，勿手改）
 readonly DEBNAS_RELEASE_TAG="v1.0.2"
 
 # ==================== 输出函数 ====================
@@ -530,19 +526,6 @@ release_valid_branch() {
   [[ "$b" != *..* && "$b" != */ && "$b" != *//* ]]
 }
 
-# 读取 LATEST：必须恰好一行非空内容，且为合法 tag
-# 参数：$1 - LATEST 文件
-# 输出：tag；返回：0 成功，1 文件缺失/多行/内容非法
-release_read_latest() {
-  local file="${1:-}" tag lines
-  [[ -s "$file" ]] || return 1
-  lines=$(grep -cve '^[[:space:]]*$' "$file" 2>/dev/null || true)
-  [[ "$lines" -eq 1 ]] || return 1
-  tag=$(head -n 1 "$file" | tr -d '\r')
-  release_valid_tag "$tag" || return 1
-  printf '%s\n' "$tag"
-}
-
 # 版本比较：$1 < $2 时返回 0（数字部分按 sort -V 语义，v3.10.0 > v3.9.0）
 # 预发布版本（v3.1.0-rc1、v3.1.0rc1、v3.1.0~beta）低于同号正式版：sort -V 会把 v3.1.0-rc1 排在
 # v3.1.0 之后（误判 rc 更新，导致正式版被当成降级拒绝），因此先比数字部分，相同时再看预发布后缀
@@ -651,7 +634,7 @@ _release_msg() {
 
 # 下载单个文件（主源失败自动切换备用源）
 # 参数：$1 - 输出文件  $2 - 主源 URL  $3 - 备用源 URL
-#       [$4 - 超时秒  $5 - 重试次数  $6 - 1=始终安静（不输出 wget 连接/进度信息，用于 LATEST 等小文件探测）]
+#       [$4 - 超时秒  $5 - 重试次数  $6 - 1=始终安静（不输出 wget 连接/进度信息，用于安静探测等场景）]
 # 返回：0 成功，1 失败（失败时删除输出文件）
 release_fetch() {
   local out="$1" primary_url="$2" fallback_url="$3"
@@ -1074,45 +1057,14 @@ download_release() {
     "$name" SHA256SUMS
 }
 
-# 解析要安装的 tag：固定版本 > latest 通道的 LATEST > 内置回退版本
-# 参数：$1 - 临时工作目录
+# 解析要安装的 tag：显式 --tag > 内置 DEBNAS_RELEASE_TAG（main 的 latest 通道由发布工作流更新该值）
+# 参数：$1 - 保留兼容，不再使用
 # 输出：tag；返回：1 无法确定版本
 resolve_install_tag() {
-  local workdir="$1" tag="${INSTALL_TAG:-}"
-  [[ -n "$tag" ]] && { printf '%s\n' "$tag"; return 0; }
-
-  if [[ "$INSTALL_CHANNEL" == "pinned" ]]; then
-    [[ -n "$DEBNAS_RELEASE_TAG" ]] || return 1
-    printf '%s\n' "$DEBNAS_RELEASE_TAG"
-    return 0
-  fi
-
-  if [[ "$DEBNAS_RELEASE_CHANNEL" == "latest" ]]; then
-    local primary fallback
-    if [[ "$TRANSPORT" == "gitee" ]]; then
-      primary="$RAW_CN_BASE"; fallback="$RAW_GLOBAL_BASE"
-    else
-      primary="$RAW_GLOBAL_BASE"; fallback="$RAW_CN_BASE"
-    fi
-    if release_fetch "${workdir}/LATEST" "${primary}/LATEST" "${fallback}/LATEST" "" "" 1; then
-      if tag=$(release_read_latest "${workdir}/LATEST"); then
-        rm -f -- "${workdir}/LATEST"
-        if [[ -n "$DEBNAS_RELEASE_TAG" ]] && release_version_lt "$tag" "$DEBNAS_RELEASE_TAG"; then
-          _warn "LATEST 版本低于内置版本，回退到 ${DEBNAS_RELEASE_TAG}"
-          tag="$DEBNAS_RELEASE_TAG"
-        fi
-        printf '%s\n' "$tag"
-        return 0
-      fi
-      rm -f -- "${workdir}/LATEST"
-      _warn "LATEST 指针无效，回退到 ${DEBNAS_RELEASE_TAG}"
-    else
-      _warn "读取 LATEST 失败，回退到 ${DEBNAS_RELEASE_TAG}"
-    fi
-  fi
-
-  [[ -n "$DEBNAS_RELEASE_TAG" ]] || return 1
-  printf '%s\n' "$DEBNAS_RELEASE_TAG"
+  local tag="${INSTALL_TAG:-}"
+  [[ -n "$tag" ]] || tag="$DEBNAS_RELEASE_TAG"
+  [[ -n "$tag" ]] || return 1
+  printf '%s\n' "$tag"
 }
 
 # 下载代码包到临时目录并完成校验，输出临时目录路径（tar 包为 <tmpdir>/debnas.tar.gz）

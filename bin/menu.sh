@@ -166,7 +166,7 @@ show_project_intro() {
   printf '\n'
 }
 
-# 关于项目 → 更新脚本：只读检查版本指针，确认后按当前通道更新
+# 关于项目 → 更新脚本：只读检查最新版本号，确认后按当前通道更新
 # 检查逻辑与 debnas check-update / debnas update 共用 release_check_latest
 handle_script_update() {
   local install_dir region
