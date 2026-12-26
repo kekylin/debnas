@@ -54,7 +54,7 @@ readonly BRANCH_CN_BASE="https://gitee.com/kekylin/debnas/repository/archive"
 readonly DEBNAS_RELEASE_CHANNEL="latest"
 # 最近一次正式版号：tools/release.sh --bump 在正式版发布提交中更新，latest 通道作为平台不可用时的兜底，
 # pinned 安装器作为锁定版本；勿手改
-readonly DEBNAS_RELEASE_TAG="v1.0.4"
+readonly DEBNAS_RELEASE_TAG="v1.0.5"
 
 # ==================== 输出函数 ====================
 
