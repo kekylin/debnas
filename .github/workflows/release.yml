@@ -1,16 +1,15 @@
 name: Release
 
 # 发布流程（T0 平台信任模式）：
-#   tag push（v*）→ CI 门禁 → 构建 3 个产物 → GitHub Release → Gitee 发行版
-#   → 双平台下载核验 → 正式版一次收尾提交（main 切为 latest 通道并更新 DEBNAS_RELEASE_TAG，带 [skip ci]）
-#   → 快进推送 Gitee main。
+#   tag push（v*）→ CI 门禁 → 构建 3 个产物（含构建时生成的 pinned install.sh）→ GitHub Release
+#   → Gitee 发行版 → 双平台下载核验 → 正式版无提交快进同步 Gitee main。
 #
-# 收尾任务只升不降且幂等：旧 tag 重跑不会降级 main 通道，重复运行无差异时不产生额外提交。
+# 最新稳定版由客户端从发布平台元数据解析（预发布不会成为最新版），main 分支不再做收尾提交，
+# 仓库内 install.sh 始终保持 latest 通道；pinned 安装器只在构建产物中生成。
 #
 # 需要在仓库 Settings 中准备：
 #   Environment: release（建议配置 required reviewers）
 #   Secrets: GITEE_TOKEN（Gitee 私人令牌，projects 读写）
-#            RELEASE_BOT_TOKEN（细粒度 PAT / GitHub App token，可推送 main 并绕过 tag/branch 保护）
 #   Variables（可选）: GITEE_OWNER / GITEE_REPO / GITEE_USERNAME，默认 kekylin / debnas / kekylin
 #
 # 手工重跑：Actions → Release → Run workflow，填写已存在的 tag；
@@ -264,49 +263,32 @@ jobs:
           (cd gitee && sha256sum --check --strict --status SHA256SUMS)
           echo "[OK] GitHub 与 Gitee 的 3 个附件一致，SHA256SUMS 校验通过"
 
-  finalize-main:
-    name: Finalize main channel
+  sync-gitee-main:
+    name: Sync Gitee main
     needs: [meta, verify-downloads]
     if: needs.meta.outputs.prerelease != 'true' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_BOT_TOKEN }}
+          fetch-tags: true
 
-      - name: Update main latest channel
+      - name: Verify main includes release commit
         shell: bash
         env:
           TAG: ${{ needs.meta.outputs.tag }}
         run: |
           set -euo pipefail
-          current=$(sed -n 's/^readonly DEBNAS_RELEASE_TAG="\([^"]*\)"$/\1/p' install.sh | head -n 1)
-          if [[ -n "$current" && "$current" != "$TAG" ]] && ! bash tools/release.sh --is-newer "$TAG" "$current"; then
-            echo "[INFO] main 当前版本 ${current}，不低于 ${TAG}；保持 main 通道不变"
-            exit 0
-          fi
-          bash tools/release.sh --channel latest "$TAG"
-          [[ "$(sed -n 's/^readonly DEBNAS_RELEASE_TAG="\([^"]*\)"$/\1/p' install.sh | head -n 1)" == "$TAG" ]] || {
-            echo "[FAIL] main install.sh 的 DEBNAS_RELEASE_TAG 不是 ${TAG}"
+          git merge-base --is-ancestor "refs/tags/${TAG}" HEAD || {
+            echo "[FAIL] main 尚未包含 ${TAG} 的发布提交，跳过同步"
             exit 1
           }
-          git add install.sh lib/system/args.sh README.md
-          if git diff --cached --quiet; then
-            echo "[INFO] main 已是 latest 通道且版本指向 ${TAG}"
-            exit 0
-          fi
-          git config user.name "debnas-release-bot"
-          git config user.email "release-bot@users.noreply.github.com"
-          git commit -m "chore(release): main 通道切换为 ${TAG} [skip ci]"
-          git push origin main
 
-      - name: Fast-forward Gitee main
+      - name: Fast-forward Gitee main (no commit)
         shell: bash
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}

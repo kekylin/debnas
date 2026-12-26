@@ -17,8 +17,8 @@ readonly DEBNAS_RELEASE_CN_BASE="https://gitee.com/kekylin/debnas/releases/downl
 # 分支归档（仅 --branch 调试安装使用，内容不做任何校验）
 readonly DEBNAS_BRANCH_GLOBAL_BASE="https://github.com/kekylin/debnas/archive/refs/heads"
 readonly DEBNAS_BRANCH_CN_BASE="https://gitee.com/kekylin/debnas/repository/archive"
-# main 分支 raw 地址：最新稳定版本号来自 main 分支 install.sh 中的 DEBNAS_RELEASE_TAG
-# （发布工作流收尾时更新）；只读取版本号，不执行远端脚本。
+# main 分支 raw 地址：发布平台元数据不可用时，回退读取 main 分支 install.sh 中的 DEBNAS_RELEASE_TAG
+# （发布提交时更新）；只读取版本号，不执行远端脚本。
 readonly DEBNAS_RAW_GLOBAL_BASE="https://github.com/kekylin/debnas/raw/main"
 readonly DEBNAS_RAW_CN_BASE="https://gitee.com/kekylin/debnas/raw/main"
 # 代码包仍须通过 SHA256SUMS 校验，且 cmd_update 对自动发现的版本做防降级检查。
@@ -124,16 +124,26 @@ installer_download_branch() {
   fi
 }
 
-# 查询最新稳定版本号
-# 读取 main 分支 install.sh 中的 DEBNAS_RELEASE_TAG（发布工作流收尾时更新）；只解析文本，不执行脚本。
+# 查询最新稳定版本号（只读，不执行远端脚本）
+# 首选发布平台元数据（GitHub/Gitee Release，只接受正式版，预发布不会成为最新版）；
+# 平台不可用时回退读取 main 分支 install.sh 中的 DEBNAS_RELEASE_TAG（旧版兼容保留）。
 # 该版本号只是"候选版本号"：调用方仍须做防降级检查，代码包仍须通过 SHA256SUMS 校验。
 # 参数：$1 - region  $2 - 临时工作目录  [$3 - transport gitee|github]
-# 输出：tag；返回：0 成功，1 取不到，2 已取到 install.sh 但版本号缺失/非法（调用方应拒绝自动更新）
+# 输出：tag；返回：0 成功，1 取不到，2 已取到版本信息但版本号非法/非正式版（调用方应拒绝自动更新）
 installer_latest_tag() {
   local region="$1" workdir="$2" transport="${3:-}"
-  local file="${workdir}/install.sh.remote" tag
+  local file="${workdir}/install.sh.remote" tag="" rc=0
   transport=$(_installer_transport "$region" "$transport")
-  # 默认 30s × 3 次；后台静默检查会调小（DEBNAS_FETCH_TIMEOUT / DEBNAS_FETCH_TRIES）
+  tag=$(release_latest_tag "$transport") || rc=$?
+  if [[ "$rc" -eq 0 && -n "$tag" ]]; then
+    printf '%s\n' "$tag"
+    return 0
+  fi
+  if [[ "$rc" -eq 2 ]]; then
+    _release_quiet || log_error "发布平台返回的最新版本不是正式版或格式非法，拒绝自动更新"
+    return 2
+  fi
+  # 平台不可用：回退读取 main 分支 install.sh 常量（默认 30s × 3 次；后台静默检查会调小）
   if [[ "$transport" == "gitee" ]]; then
     installer_fetch "$file" "$DEBNAS_INSTALLER_CN_URL" "$DEBNAS_INSTALLER_GLOBAL_URL" || return 1
   else
@@ -145,11 +155,11 @@ installer_latest_tag() {
     _release_quiet || log_error "main 分支 install.sh 缺少有效的 DEBNAS_RELEASE_TAG，拒绝自动更新"
     return 2
   fi
-  if ! installer_valid_tag "$tag"; then
-    _release_quiet || log_error "main 分支 install.sh 的 DEBNAS_RELEASE_TAG 内容非法，拒绝自动更新"
+  if ! release_valid_formal_tag "$tag"; then
+    _release_quiet || log_error "main 分支 install.sh 的 DEBNAS_RELEASE_TAG 不是正式版或内容非法，拒绝自动更新"
     return 2
   fi
-  echo "$tag"
+  printf '%s\n' "$tag"
   return 0
 }
 
@@ -253,7 +263,7 @@ installer_region_set() {
   installer_marker_write "$dir" "$tag" "$branch" "$source" "$channel" "$region" "$via"
 }
 
-# 版本检测（只读）：读取 main 分支 install.sh 的 DEBNAS_RELEASE_TAG，再与已安装版本比较
+# 版本检测（只读）：读取发布平台上的最新正式版号（失败时回退 main 分支 install.sh 常量），再与已安装版本比较
 # 参数：$1 - 安装目录（含 RELEASE）  $2 - 临时工作目录  $3 - region（cn|global）  [$4 - transport]
 # 输出：_REL_INSTALLED_TAG（已安装版本）、_REL_LATEST_TAG（远端最新版本）、
 #       _REL_ERROR（失败原因：invalid|unavailable|older）
@@ -295,7 +305,7 @@ release_check_latest() {
 release_check_error_text() {
   case "${1:-}" in
     invalid)
-      printf '%s\n' "main 分支 install.sh 的版本内容非法或无法解析，拒绝自动更新"
+      printf '%s\n' "发布平台返回的最新版本不是正式版或格式非法，拒绝自动更新"
       ;;
     older)
       printf '%s\n' "远端版本 ${2:-未知} 低于当前版本 ${3:-未知}（可能是旧版本信息），未计为可更新"
@@ -412,7 +422,7 @@ update_check_spawn() {
 
 # ==================== 发布产物校验 ====================
 # 校验逻辑的唯一实现在下方 DEBNAS-RELEASE-VERIFY 区块；install.sh 内的副本由
-# tools/release.sh（--bump / --channel / --sync-verify）从这里同步生成，
+# tools/release.sh（--bump / --sync-verify）从这里同步生成，
 # tests/unit/lib/test-release-sync.bats 断言两份区块逐字一致。
 
 # >>> DEBNAS-RELEASE-VERIFY-BEGIN（单一来源：lib/system/installer.sh；install.sh 中的同名区块由 tools/release.sh 同步生成，勿手改）
@@ -616,6 +626,212 @@ release_fetch_assets() {
       _release_msg warn "主源下载失败，尝试备用源"
     fi
   done
+  return 1
+}
+
+# 发布平台最新稳定版解析：只读取平台元数据（Release API / releases/latest 重定向），不执行远端脚本
+# 正式版判定：平台标记为非预发布，且版本号形如 vX.Y.Z（预发布、带后缀的标签一律不作为最新版）
+
+# 校验正式版 tag：可选 v/V 前缀 + 以点分隔的数字段（与发布工作流 prerelease 判定一致）
+# 参数：$1 - tag；返回：0 正式版格式，1 非正式版或格式非法
+release_valid_formal_tag() {
+  [[ "${1:-}" =~ ^[vV]?[0-9]+(\.[0-9]+)*$ ]] || return 1
+  release_valid_tag "$1"
+}
+
+# 静默 GET 到文件（读取发布 API JSON）
+# 参数：$1 - 输出文件  $2 - URL；返回：0 成功，1 失败
+_release_wget_get() {
+  local out="${1:-}" url="${2:-}"
+  [[ -n "$out" && -n "$url" ]] || return 1
+  command -v wget &>/dev/null || return 1
+  wget -q --timeout="${DEBNAS_FETCH_TIMEOUT:-30}" --tries="${DEBNAS_FETCH_TRIES:-3}" -O "$out" "$url" 2>/dev/null
+}
+
+# 读取 releases/latest 的 302 Location 头（不跟随跳转）
+# 参数：$1 - URL；输出：Location 值；返回：0 取到，1 未取到
+_release_redirect_location() {
+  local url="${1:-}" raw=""
+  local tmo="${DEBNAS_FETCH_TIMEOUT:-30}" tries="${DEBNAS_FETCH_TRIES:-3}"
+  [[ -n "$url" ]] || return 1
+  command -v wget &>/dev/null || return 1
+  # --max-redirect=0 遇到 302 会以非 0 退出，这是预期行为，这里只看响应头
+  raw=$(wget -S --max-redirect=0 --timeout="$tmo" --tries="$tries" -O /dev/null "$url" 2>&1) || true
+  raw=$(printf '%s\n' "$raw" | tr -d '\r' \
+    | sed -n 's/^[[:space:]]*[Ll]ocation:[[:space:]]*//p' | head -n 1)
+  [[ -n "$raw" ]] || return 1
+  printf '%s\n' "$raw"
+}
+
+# 从 releases/latest 的 Location 提取 tag 并校验正式版
+# 参数：$1 - Location  $2 - 合法标签页前缀（如 https://github.com/kekylin/debnas/releases/tag/）
+# 输出：tag；返回：0 正式版，1 无 tag，2 非正式版/格式非法
+_release_tag_from_location() {
+  local loc="${1:-}" prefix="${2:-}" tag=""
+  loc="${loc%%\?*}"
+  [[ -n "$prefix" && "$loc" == "$prefix"* ]] || return 1
+  tag="${loc#"$prefix"}"
+  case "$tag" in
+    ''|*/*) return 1 ;;
+  esac
+  if ! release_valid_formal_tag "$tag"; then
+    return 2
+  fi
+  printf '%s\n' "$tag"
+}
+
+# Gitee：API 列表筛选「非预发布 + 正式版」取最高版本；失败回退 releases/latest 重定向
+# 输出：tag；返回：0 成功，1 不可用，2 最新版不是正式版（预发布或格式非法）
+_release_latest_gitee_api() {
+  local body="" parsed="" best="" rc=0
+  body=$(mktemp "${TMPDIR:-/tmp}/debnas-rel.XXXXXX") || return 1
+  if ! _release_wget_get "$body" \
+       "https://gitee.com/api/v5/repos/kekylin/debnas/releases?per_page=100"; then
+    rm -f -- "$body"
+    return 1
+  fi
+  # 紧凑 JSON：按顺序提取每个发布对象的 tag_name 与 prerelease（字符串内的引号已转义，不会误匹配）
+  parsed=$(awk '
+    function emit() {
+      if (pre) {
+        print "P\t" cur
+      } else if (cur ~ /^[vV]?[0-9]+(\.[0-9]+)*$/) {
+        print "F\t" cur
+      } else {
+        print "X\t" cur
+      }
+    }
+    {
+      s = $0
+      while (match(s, /"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"|"prerelease"[[:space:]]*:[[:space:]]*(true|false)/)) {
+        tok = substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+        if (tok ~ /^"tag_name"/) {
+          sub(/^"tag_name"[[:space:]]*:[[:space:]]*"/, "", tok)
+          sub(/"$/, "", tok)
+          cur = tok
+          have = 1
+        } else if (have) {
+          pre = (tok ~ /true$/)
+          emit()
+          have = 0
+          cur = ""
+        }
+      }
+    }
+  ' "$body") || rc=$?
+  rm -f -- "$body"
+  if [[ "$rc" -ne 0 ]]; then
+    return 1
+  fi
+  best=$(printf '%s\n' "$parsed" | awk -F '\t' '$1 == "F" { print $2 }' | sort -V | tail -n 1)
+  if [[ -n "$best" ]]; then
+    if release_valid_formal_tag "$best"; then
+      printf '%s\n' "$best"
+      return 0
+    fi
+    return 2
+  fi
+  if printf '%s\n' "$parsed" | awk -F '\t' '$1 == "X" { found = 1 } END { exit (found ? 0 : 1) }'; then
+    return 2
+  fi
+  return 1
+}
+
+_release_latest_gitee_redirect() {
+  local loc=""
+  loc=$(_release_redirect_location "https://gitee.com/kekylin/debnas/releases/latest") || return 1
+  _release_tag_from_location "$loc" "https://gitee.com/kekylin/debnas/releases/tag/"
+}
+
+_release_latest_from_gitee() {
+  local rc=0 tag="" rc2=0 tag2=""
+  tag=$(_release_latest_gitee_api) || rc=$?
+  if [[ "$rc" -eq 0 && -n "$tag" ]]; then
+    printf '%s\n' "$tag"
+    return 0
+  fi
+  tag2=$(_release_latest_gitee_redirect) || rc2=$?
+  if [[ "$rc2" -eq 0 && -n "$tag2" ]]; then
+    printf '%s\n' "$tag2"
+    return 0
+  fi
+  if [[ "$rc" -eq 2 || "$rc2" -eq 2 ]]; then
+    return 2
+  fi
+  return 1
+}
+
+# GitHub：releases/latest 重定向（平台天然排除预发布）；失败回退 API releases/latest
+_release_latest_github_redirect() {
+  local loc=""
+  loc=$(_release_redirect_location "https://github.com/kekylin/debnas/releases/latest") || return 1
+  _release_tag_from_location "$loc" "https://github.com/kekylin/debnas/releases/tag/"
+}
+
+_release_latest_github_api() {
+  local body="" tag=""
+  body=$(mktemp "${TMPDIR:-/tmp}/debnas-rel.XXXXXX") || return 1
+  if ! _release_wget_get "$body" \
+       "https://api.github.com/repos/kekylin/debnas/releases/latest"; then
+    rm -f -- "$body"
+    return 1
+  fi
+  tag=$(tr -d '\r\n' < "$body" \
+    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+  rm -f -- "$body"
+  [[ -n "$tag" ]] || return 1
+  if ! release_valid_formal_tag "$tag"; then
+    return 2
+  fi
+  printf '%s\n' "$tag"
+}
+
+_release_latest_from_github() {
+  local rc=0 tag="" rc2=0 tag2=""
+  tag=$(_release_latest_github_redirect) || rc=$?
+  if [[ "$rc" -eq 0 && -n "$tag" ]]; then
+    printf '%s\n' "$tag"
+    return 0
+  fi
+  tag2=$(_release_latest_github_api) || rc2=$?
+  if [[ "$rc2" -eq 0 && -n "$tag2" ]]; then
+    printf '%s\n' "$tag2"
+    return 0
+  fi
+  if [[ "$rc" -eq 2 || "$rc2" -eq 2 ]]; then
+    return 2
+  fi
+  return 1
+}
+
+# 解析发布平台上的最新正式版 tag：优先查询本通道平台，失败再查另一平台
+# 参数：$1 - transport（gitee|github，默认 gitee）
+# 输出：tag；返回：0 成功，1 平台不可用或尚无正式版，2 平台返回的最新版不是正式版/格式非法
+release_latest_tag() {
+  local transport="${1:-gitee}" other="" plat="" tag="" rc=0 invalid=0
+  case "$transport" in
+    github) other="gitee" ;;
+    *) transport="gitee"; other="github" ;;
+  esac
+  for plat in "$transport" "$other"; do
+    tag=""
+    rc=0
+    case "$plat" in
+      gitee) tag=$(_release_latest_from_gitee) || rc=$? ;;
+      *)     tag=$(_release_latest_from_github) || rc=$? ;;
+    esac
+    if [[ "$rc" -eq 0 && -n "$tag" ]]; then
+      printf '%s\n' "$tag"
+      return 0
+    fi
+    if [[ "$rc" -eq 2 ]]; then
+      invalid=1
+    fi
+  done
+  if [[ "$invalid" -eq 1 ]]; then
+    return 2
+  fi
   return 1
 }
 

@@ -208,8 +208,8 @@ cmd_update() {
 			fi
 			tag="$want_tag"
 		else
-			# 最新版本号来自 main 分支 install.sh 的 DEBNAS_RELEASE_TAG；自动发现的版本只允许升级不允许降级
-			# （显式 --tag 可降级），防重放旧指针
+			# 最新版本号来自发布平台元数据（失败时回退 main 分支 install.sh 常量）；
+			# 自动发现的版本只允许升级不允许降级（显式 --tag 可降级），防重放旧版本信息
 			local rel_rc=0
 			release_check_latest "$install_dir" "$tmp_dir" "$region" "$transport" || rel_rc=$?
 			tag="$_REL_LATEST_TAG"
@@ -223,7 +223,7 @@ cmd_update() {
 				2)
 					case "${_REL_ERROR:-}" in
 						invalid)
-							log_error "main 分支 install.sh 的版本内容非法或无法解析，拒绝自动更新（可用 --tag <版本> 指定）"
+							log_error "发布平台返回的最新版本不是正式版或格式非法，拒绝自动更新（可用 --tag <版本> 指定）"
 							;;
 						older)
 							log_error "远端最新版本 ${tag} 低于已安装版本 ${installed_tag}，拒绝自动降级（如确需降级请用 --tag ${tag}）"

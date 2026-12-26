@@ -2,11 +2,9 @@
 # tools/release.sh — DebNAS 发布脚本（维护者使用，不随安装部署）
 #
 # 用法:
-#   bash tools/release.sh --bump <tag>             # tag 提交：install.sh 设为 pinned + tag，args.sh/README 同步
-#   bash tools/release.sh --channel latest <tag>   # main 提交：install.sh 设为 latest + 回退 <tag>，README 指向 main（发布收尾任务自动调用）
+#   bash tools/release.sh --bump <tag>             # 发布提交：正式版更新 args.sh 版本与 install.sh 兜底 tag；预发布只更新 args.sh
 #   bash tools/release.sh --sync-verify            # 把 lib/system/installer.sh 的共用区块同步到 install.sh
 #   bash tools/release.sh --sync-download          # 同上（下载/解压区块）；两个参数同步全部共用区块
-#   bash tools/release.sh --is-newer <tag> <current>  # 仅比较两个正式版本，前者更高返回 0
 #   bash tools/release.sh <tag>                    # 构建发布产物到 dist/<tag>/ 并自检
 #
 # 发布前可选检查（维护者本地）:
@@ -14,18 +12,17 @@
 #
 # 共用代码单一来源：lib/system/installer.sh 中的 DEBNAS-RELEASE-VERIFY（SHA256 校验）、
 #   DEBNAS-DOWNLOAD（下载与解压）与 DEBNAS-DEPLOY（安装目录整树替换 + 更新锁 + 全局命令包装脚本）区块；
-#   install.sh 必须自包含，其中的同名区块由 --bump / --channel / --sync-verify / --sync-download 同步生成，
+#   install.sh 必须自包含，其中的同名区块由 --bump / --sync-verify / --sync-download 同步生成，
 #   构建发布时检查 tag 内两份是否一致。
 #
 # 版本通道：
-#   pinned = tag 内 install.sh，固定安装 DEBNAS_RELEASE_TAG；
-#   latest = main 分支 install.sh，读取其中的 DEBNAS_RELEASE_TAG（由发布工作流收尾更新）。
-#
-# 最新稳定版本号只保存在 main 分支 install.sh 的 DEBNAS_RELEASE_TAG 中，不单独维护 LATEST 文件。
-# debnas update 从 main 分支 raw 地址读取该脚本并解析版本号（只解析文本，不执行），与已安装版本比较（只升不降）。
+#   latest = main 分支及 tag 内的 install.sh（仓库中始终是 latest）：省略版本时从发布平台元数据解析最新正式版
+#            （GitHub releases/latest、Gitee Release 列表筛选非预发布正式版，预发布不会成为最新版）；
+#            平台不可用时回退使用内置的 DEBNAS_RELEASE_TAG（最近一次正式版，由 --bump 更新）。
+#   pinned = 发布附件 install.sh：构建时由 tag 内 install.sh 生成（改为 pinned 并锁定 tag），固定安装该版本。
 #
 # T0 平台信任模式：不生成 GPG 签名。发布产物只有 3 个：
-#   debnas-<tag>.tar.gz、install.sh、SHA256SUMS。
+#   debnas-<tag>.tar.gz、install.sh（pinned 安装器）、SHA256SUMS。
 #   信任边界是 HTTPS 与 GitHub/Gitee 账号及 Release 附件安全；发布后必须在两个平台上传同一组附件，
 #   并核验两端 SHA256SUMS 一致。
 #
@@ -38,19 +35,15 @@
 #      bash tools/release.sh --bump vX.Y.Z
 #      git commit -am "chore(release): vX.Y.Z"
 #      git tag -a vX.Y.Z -m "vX.Y.Z"
-# 4. 推送 tag 后，release.yml 自动执行完整门禁、构建 3 个产物、发布
-#    GitHub/Gitee、双平台下载核验；正式版再由收尾任务在同一提交中执行
-#    tools/release.sh --channel latest <tag> 把 main 切为 latest 通道（更新 DEBNAS_RELEASE_TAG，带 [skip ci]），
-#    并快进推送 Gitee main。收尾只升不降且幂等，重跑不会产生额外提交。
-#    不要同时手工创建同名 Release、上传附件或切 main 通道，以免与工作流竞争。
-# 5. 本地 bash tools/release.sh <tag> 仅用于预览/自检（产物在 dist/<tag>/）；
-#    它不修改 main 通道，不能代替工作流的受保护更新。
-# 6. 仅在需要人工修复 main 通道时，才手工执行 --channel latest 并提交推送。
-#    预发布版本（任何带后缀的 tag）不更新 main 通道。
+# 4. 推送 tag 后，release.yml 自动执行完整门禁、构建 3 个产物（构建时生成 pinned install.sh）、发布
+#    GitHub/Gitee、双平台下载核验；正式版随后由无提交的同步任务把 Gitee main 快进到 GitHub main。
+#    工作流不向 main 做任何提交。不要同时手工创建同名 Release 或上传附件，以免与工作流竞争。
+# 5. 本地 bash tools/release.sh <tag> 仅用于预览/自检（产物在 dist/<tag>/）。
 #
 # ==================== 预发布 ====================
-# 预发布 tag（如 v1.0.0-rc.1）同样用 --bump + 附注 tag 构建；
-# 测试者用 --tag 或 tag 下的 install.sh 安装。main 的 latest 通道保持上一个正式版。
+# 预发布 tag（如 v1.0.4-rc.1）同样用 --bump + 附注 tag 构建；
+# --bump 只更新 args.sh 的 DEBNAS_VERSION，不修改 install.sh 的 DEBNAS_RELEASE_TAG（保持上一个正式版）。
+# 发布平台的预发布标记使预发布不会成为最新版；测试者可用预发布页的 pinned install.sh 或 --tag v1.0.4-rc.1 安装。
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -58,7 +51,6 @@ IFS=$'\n\t'
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 INSTALL_SH="${REPO_ROOT}/install.sh"
-README_MD="${REPO_ROOT}/README.md"
 ARGS_SH="${REPO_ROOT}/lib/system/args.sh"
 LIB_INSTALLER="${REPO_ROOT}/lib/system/installer.sh"
 
@@ -116,6 +108,11 @@ need_cmd() {
 
 valid_tag() {
   [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]
+}
+
+# 正式版 tag：可选 v/V 前缀 + 以点分隔的数字段；其余（含 -rc.1 等后缀）视为预发布
+valid_formal_tag() {
+  [[ "${1:-}" =~ ^[vV]?[0-9]+(\.[0-9]+)*$ ]] && valid_tag "$1"
 }
 
 usage() {
@@ -187,18 +184,21 @@ sync_verify_block() {
   ok "已把 lib/system/installer.sh 的共用区块（SHA256 校验 + 下载 + 部署）同步到 install.sh"
 }
 
-# ==================== 版本写入（--bump / --channel） ====================
+# ==================== 版本写入（--bump） ====================
 
-# 设置 install.sh 的发布通道与固定/回退 tag
-# 参数：$1 - tag  $2 - channel（pinned|latest）
-set_install_channel() {
-  local tag="$1" channel="$2"
-  grep -q '^readonly DEBNAS_RELEASE_CHANNEL="[^"]*"$' "$INSTALL_SH" || die "install.sh 中找不到 DEBNAS_RELEASE_CHANNEL 常量"
-  sed -i "s/^readonly DEBNAS_RELEASE_CHANNEL=\"[^\"]*\"$/readonly DEBNAS_RELEASE_CHANNEL=\"${channel}\"/" "$INSTALL_SH"
-  grep -q "^readonly DEBNAS_RELEASE_CHANNEL=\"${channel}\"$" "$INSTALL_SH" || die "更新 DEBNAS_RELEASE_CHANNEL 失败"
+# 更新 install.sh 的兜底/锁定 tag（仓库内 install.sh 始终为 latest 通道，pinned 安装器构建时生成）
+set_install_tag() {
+  local tag="$1"
+  grep -q '^readonly DEBNAS_RELEASE_CHANNEL="latest"$' "$INSTALL_SH" \
+    || die "install.sh 的 DEBNAS_RELEASE_CHANNEL 应为 latest（pinned 安装器在构建时生成，不写入仓库）"
   grep -q '^readonly DEBNAS_RELEASE_TAG="[^"]*"$' "$INSTALL_SH" || die "install.sh 中找不到 DEBNAS_RELEASE_TAG 常量"
   sed -i "s/^readonly DEBNAS_RELEASE_TAG=\"[^\"]*\"$/readonly DEBNAS_RELEASE_TAG=\"${tag}\"/" "$INSTALL_SH"
   grep -q "^readonly DEBNAS_RELEASE_TAG=\"${tag}\"$" "$INSTALL_SH" || die "更新 DEBNAS_RELEASE_TAG 失败"
+}
+
+# 读取 install.sh 当前的 DEBNAS_RELEASE_TAG
+read_install_tag() {
+  sed -n 's/^readonly DEBNAS_RELEASE_TAG="\([^"]*\)"$/\1/p' "$INSTALL_SH" | head -n 1
 }
 
 # 设置代码版本号（debnas --version、迁移、update 缺少 RELEASE 标记时的防降级基准）
@@ -209,33 +209,22 @@ set_args_version() {
   grep -q "^readonly DEBNAS_VERSION=\"\${DEBNAS_VERSION:-${tag}}\"$" "$ARGS_SH" || die "更新 DEBNAS_VERSION 失败"
 }
 
-# 把 README 的 raw 安装地址改为指定 tag 或 main
-set_readme_urls() {
-  local target="$1"
-  [[ -f "$README_MD" ]] || return 0
-  sed -i -E "s#((gitee|github)\.com/kekylin/debnas/raw/)[^/ ]+/install\.sh#\1${target}/install.sh#g" "$README_MD"
-}
-
-# tag 提交：pinned 通道 + 版本号 + README tag 地址
+# 发布提交：正式版同步 args.sh 版本与 install.sh 兜底 tag；预发布只同步 args.sh
 bump_tag() {
-  local tag="${1:-}"
+  local tag="${1:-}" cur=""
   valid_tag "$tag" || die "非法的 tag: ${tag}"
   sync_verify_block
-  set_install_channel "$tag" "pinned"
   set_args_version "$tag"
-  set_readme_urls "$tag"
-  ok "install.sh 已设为 pinned/${tag}；args.sh 的 DEBNAS_VERSION 与 README 安装命令已同步"
-}
-
-# main 提交：latest 通道 + 最近稳定版回退 + README main 地址
-channel_latest() {
-  local tag="${1:-}"
-  valid_tag "$tag" || die "非法的 tag: ${tag}"
-  sync_verify_block
-  set_install_channel "$tag" "latest"
-  set_args_version "$tag"
-  set_readme_urls "main"
-  ok "main 分支已设为 latest 通道，最新稳定版本 ${tag}；README 安装命令指向 main"
+  if valid_formal_tag "$tag"; then
+    set_install_tag "$tag"
+    ok "args.sh 的 DEBNAS_VERSION 与 install.sh 的 DEBNAS_RELEASE_TAG 已设为 ${tag}"
+    return 0
+  fi
+  grep -q '^readonly DEBNAS_RELEASE_CHANNEL="latest"$' "$INSTALL_SH" \
+    || die "install.sh 的 DEBNAS_RELEASE_CHANNEL 应为 latest（pinned 安装器在构建时生成，不写入仓库）"
+  cur=$(read_install_tag)
+  valid_formal_tag "$cur" || die "install.sh 的 DEBNAS_RELEASE_TAG 不是正式版：'${cur}'"
+  ok "预发布 ${tag}：仅更新 args.sh 的 DEBNAS_VERSION；install.sh 的 DEBNAS_RELEASE_TAG 保持 ${cur}"
 }
 
 # ==================== 版本比较 ====================
@@ -275,12 +264,20 @@ build_release() {
     fi
   done
 
-  # tag 内 install.sh 必须是 pinned 且版本等于 tag；args.sh 版本也必须等于 tag
+  # tag 内 install.sh 始终是 latest 通道；args.sh 版本必须等于 tag
   local channel tagver argsver
   channel=$(sed -n 's/^readonly DEBNAS_RELEASE_CHANNEL="\([^"]*\)"$/\1/p' "$tag_install" | head -n 1)
-  [[ "$channel" == "pinned" ]] || die "tag 内 install.sh 的 DEBNAS_RELEASE_CHANNEL 是 '${channel}'（应为 pinned）：先 --bump ${tag} 并提交，再重新打 tag"
+  [[ "$channel" == "latest" ]] || die "tag 内 install.sh 的 DEBNAS_RELEASE_CHANNEL 是 '${channel}'（应为 latest）：pinned 安装器由构建生成，仓库内应保持 latest"
   tagver=$(sed -n 's/^readonly DEBNAS_RELEASE_TAG="\([^"]*\)"$/\1/p' "$tag_install" | head -n 1)
-  [[ "$tagver" == "$tag" ]] || die "tag 内 install.sh 的 DEBNAS_RELEASE_TAG 是 '${tagver}'（应为 ${tag}）：先 --bump ${tag} 并提交，再重新打 tag"
+  if valid_formal_tag "$tag"; then
+    [[ "$tagver" == "$tag" ]] || die "tag 内 install.sh 的 DEBNAS_RELEASE_TAG 是 '${tagver}'（应为 ${tag}）：先 --bump ${tag} 并提交，再重新打 tag"
+  else
+    valid_formal_tag "$tagver" || die "预发布 tag ${tag} 要求 tag 内 install.sh 的 DEBNAS_RELEASE_TAG 为正式版（当前 '${tagver}'）"
+    local pre_base="${tag%%[-+]*}"
+    if valid_formal_tag "$pre_base" && ! _version_gt "$pre_base" "$tagver"; then
+      die "预发布 tag ${tag} 的基线版本 ${pre_base} 应高于 tag 内 DEBNAS_RELEASE_TAG（${tagver}）"
+    fi
+  fi
   argsver=$(sed -n 's/^readonly DEBNAS_VERSION="${DEBNAS_VERSION:-\([^"]*\)}"$/\1/p' "$tag_args" | head -n 1)
   [[ "$argsver" == "$tag" ]] || die "tag 内 lib/system/args.sh 的 DEBNAS_VERSION 是 '${argsver}'（应为 ${tag}）：先 --bump ${tag} 并提交，再重新打 tag"
 
@@ -315,11 +312,21 @@ build_release() {
   done < <(find "$check_dir" -type f \( -name '*.sh' -o -path '*/bin/*' -o -name 'install.sh' -o -path '*/config/*' \) -print0)
   (( bad == 0 )) || die "归档 CRLF 检查未通过（检查 .gitattributes 的 eol=lf 规则）"
 
-  cp "$tag_install" "${outdir}/install.sh"
-  chmod 755 "${outdir}/install.sh"
+  # 生成 pinned 安装器：复制 tag 内 install.sh，改为 pinned 并锁定 tag（仓库内 install.sh 始终保持 latest）
+  local pinned_install="${outdir}/install.sh"
+  sed -e 's/^readonly DEBNAS_RELEASE_CHANNEL="[^"]*"$/readonly DEBNAS_RELEASE_CHANNEL="pinned"/' \
+      -e "s/^readonly DEBNAS_RELEASE_TAG=\"[^\"]*\"$/readonly DEBNAS_RELEASE_TAG=\"${tag}\"/" \
+      "$tag_install" > "$pinned_install" || die "生成 pinned 安装器失败"
+  chmod 755 "$pinned_install"
+  grep -q '^readonly DEBNAS_RELEASE_CHANNEL="pinned"$' "$pinned_install" || die "生成 pinned 安装器失败：通道未切换为 pinned"
+  grep -q "^readonly DEBNAS_RELEASE_TAG=\"${tag}\"$" "$pinned_install" || die "生成 pinned 安装器失败：版本未锁定为 ${tag}"
+  if grep -Uq $'\r' "$pinned_install"; then
+    die "生成的 pinned 安装器含 CRLF"
+  fi
+  bash -n "$pinned_install" || die "生成的 pinned 安装器语法错误"
   (cd "$outdir" && sha256sum "$name" install.sh > SHA256SUMS)
 
-  # 自检：用 tag 内 install.sh 的验证函数 + sha256sum 走一遍用户侧校验
+  # 自检：pinned 安装器锁定 tag，SHA256SUMS 可通过其验证函数
   info "自检（SHA256SUMS）"
   local check="${_TMP}/selfcheck"
   mkdir -p "$check"
@@ -327,8 +334,9 @@ build_release() {
   if ! (cd "$check" && sha256sum --check --strict --status SHA256SUMS); then
     die "自检失败：SHA256SUMS 校验未通过"
   fi
-  bash -c 'source "$1"; verify_release "$2" "$3"' _ "$tag_install" "$check" "$name" \
-    || die "自检失败：产物无法通过 tag 内 install.sh 的验证"
+  bash -c 'source "$1"; [[ "$DEBNAS_RELEASE_CHANNEL" == "pinned" && "$DEBNAS_RELEASE_TAG" == "$2" ]] && verify_release "$3" "$4"' \
+    _ "$pinned_install" "$tag" "$check" "$name" \
+    || die "自检失败：产物无法通过 pinned 安装器的验证"
   ok "自检通过"
 
   cat >&2 <<EOF
@@ -337,8 +345,8 @@ build_release() {
 $(ls -l "$outdir")
 
 正式发布请提交并推送附注 tag，由 GitHub Actions 的 release.yml 自动完成：
-门禁 → 构建 3 个附件 → GitHub/Gitee 发布 → 双平台下载核验 → 正式版收尾提交（main 切为 latest 通道并更新 DEBNAS_RELEASE_TAG）并快进 Gitee main。
-本地构建仅用于自检/预览；不要手工创建同名 Release、上传附件或切 main 通道，以免与工作流竞争。
+门禁 → 构建 3 个附件（含构建时生成的 pinned install.sh）→ GitHub/Gitee 发布 → 双平台下载核验 → 正式版快进同步 Gitee main（无额外提交）。
+本地构建仅用于自检/预览；不要手工创建同名 Release 或上传附件，以免与工作流竞争。
 EOF
 }
 
@@ -350,19 +358,9 @@ main() {
       [[ $# -eq 2 ]] || die "用法: tools/release.sh --bump <tag>"
       bump_tag "$2"
       ;;
-    --channel)
-      [[ $# -eq 3 && "$2" == "latest" ]] || die "用法: tools/release.sh --channel latest <tag>"
-      channel_latest "$3"
-      ;;
     --sync-verify|--sync-download)
       [[ $# -eq 1 ]] || die "用法: tools/release.sh ${1}"
       sync_verify_block
-      ;;
-    --is-newer)
-      [[ $# -eq 3 ]] || die "用法: tools/release.sh --is-newer <candidate> <current>"
-      [[ "${2:-}" =~ ^[vV]?[0-9]+(\.[0-9]+)*$ && "${3:-}" =~ ^[vV]?[0-9]+(\.[0-9]+)*$ ]] \
-        || die "--is-newer 只接受正式版本号"
-      _version_gt "$2" "$3"
       ;;
     --help|-h|"")
       usage
