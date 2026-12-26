@@ -4,7 +4,7 @@
 # @category: 管理面板
 # @depends: curl
 # @depend_modules: sources,cockpit
-# @version: 1.0.1
+# @version: 1.0.2
 # @order: 35
 # @debian_min: 13
 # @interactive: true
@@ -249,6 +249,13 @@ CSSEOF
 }
 
 # ==================== Cockpit 服务管理 ====================
+cockpit_service_active() {
+  if systemctl is-active --quiet cockpit 2>/dev/null; then
+    return 0
+  fi
+  systemctl is-active --quiet cockpit.socket 2>/dev/null
+}
+
 restart_cockpit() {
   if systemctl is-active --quiet cockpit 2>/dev/null; then
     if ! service_ensure cockpit restarted; then
@@ -275,33 +282,37 @@ restart_cockpit() {
 enable_bing_wallpaper() {
   ensure_module_deps wallpaper || return 1
   check_cockpit_version || return 1
+  if ! cockpit_service_active; then
+    log_error "Cockpit 未运行，壁纸未启用"
+    return 1
+  fi
 
   local schedule
   schedule=$(cron_select_schedule wallpaper)
 
   prepare_env
   log_info "获取 Bing 每日壁纸"
-  if update_wallpaper; then
-    if ! generate_css; then
-      log_error "生成壁纸样式失败"
-      return 1
-    fi
-    if restart_cockpit; then
-      feature_enable "wallpaper" || { log_error "记录壁纸启用状态失败"; return 1; }
-      if ! cron_register "wallpaper" "${schedule}"; then
-        log_error "注册定时任务失败，壁纸未启用"
-        feature_disable "wallpaper" 2>/dev/null || true
-        return 1
-      fi
-      log_detail "每日自动更新已开启：${schedule}（$(cron_describe "${schedule}")）"
-      log_success "登录页壁纸已启用"
-      module_mark_action
-    else
-      log_error "Cockpit 未运行，壁纸未启用"
-      return 1
-    fi
-  else
+  if ! update_wallpaper; then
     log_error "壁纸下载失败"
+    return 1
+  fi
+  if ! generate_css; then
+    log_error "生成壁纸样式失败"
+    return 1
+  fi
+
+  feature_enable "wallpaper" || { log_error "记录壁纸启用状态失败"; return 1; }
+  if ! cron_register "wallpaper" "${schedule}"; then
+    log_error "注册定时任务失败，壁纸未启用"
+    feature_disable "wallpaper" 2>/dev/null || true
+    return 1
+  fi
+  log_detail "每日自动更新已开启：${schedule}（$(cron_describe "${schedule}")）"
+  log_success "登录页壁纸已启用"
+  module_mark_action
+  # Cockpit 重启会断开当前 Web 终端，必须放在状态与定时任务写入完成之后
+  if ! restart_cockpit; then
+    log_error "Cockpit 重启失败，壁纸配置已保存，请手动重启 Cockpit 使登录页生效"
     return 1
   fi
 }
@@ -341,14 +352,14 @@ disable_bing_wallpaper() {
   [[ -n "$system_name" ]] || system_name="Debian"
   write_file_if_changed "$ISSUE_FILE" "基于${system_name}搭建 DebNAS" || issue_rc=$?
   [[ $issue_rc -eq 2 ]] && log_warning "写入 ${ISSUE_FILE} 失败"
-  # Cockpit 未运行时 restart_cockpit 返回 1（已告警）：禁用照常完成，不能让 set -e 中止
-  restart_cockpit || true
   if ! feature_disable "wallpaper"; then
     log_error "记录壁纸禁用状态失败，请重试"
     return 1
   fi
   log_success "壁纸已禁用"
   module_mark_action
+  # Cockpit 重启会断开当前 Web 终端，放在状态与文件清理完成之后；Cockpit 未运行时已告警但禁用照常完成
+  restart_cockpit || true
 }
 
 # ==================== 自动更新模式（cron 调用） ====================
@@ -451,7 +462,7 @@ module_plan() {
   echo "write|${WALLPAPER_FILE}|启用/定时更新：下载后直接覆盖，不另做备份"
   echo "write|${BRANDING_CSS}|启用：登录页样式；内容变化时原子写入"
   echo "write|${ISSUE_FILE}|启用：写入壁纸标题与版权"
-  echo "service|Cockpit 面板|启用/禁用：重启 Cockpit（或 cockpit.socket）；定时更新仅在样式变化时重启"
+  echo "service|Cockpit 面板|启用/禁用：先写入状态与定时任务，再直接重启 Cockpit（或 cockpit.socket）；定时更新仅在样式变化时重启"
   case "$cron" in
     on)  echo "info|定时任务|已开启每日更新" ;;
     *)   echo "cron|定时任务|启用壁纸时询问定时表达式并注册定时任务（默认每天 00:45）；禁用时移除" ;;
@@ -461,7 +472,7 @@ module_plan() {
   echo "write|${BRANDING_DIR}|禁用：删除整个目录（含手工放入的品牌文件）"
   echo "write|${ISSUE_FILE}|禁用：恢复为默认横幅文字"
   echo "cron|定时任务|禁用：移除壁纸定时条目"
-  echo "risk|Cockpit 会话|启用/禁用会重启 Cockpit，已登录的 Web 会话会断开"
+  echo "risk|Cockpit 会话|启用/禁用会重启 Cockpit，已登录的 Web 会话会断开（状态与定时任务先完成写入）"
   return 0
 }
 
