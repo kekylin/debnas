@@ -1,5 +1,16 @@
 # Changelog
 
+## [v1.0.3] - 2026-12-26
+
+### Changed
+- 五个定时模块默认调度错峰：`threat-ips` 每天 00:15、`hosts-sync` 每天 00:30、`wallpaper` 每天 00:45、`sys-patches` 每天 01:00、`auto-updates` 每天 01:15，避免同一时间并发触发并避开凌晨镜像站同步窗口；已注册的旧条目不会自动改写，需重新设置定时；同步五个模块 `@version`（threat-ips 2.0.1、hosts-sync 2.0.1、wallpaper 1.0.1、sys-patches 1.1.1、auto-updates 1.3.2）
+- 移除 `LATEST` 版本指针文件：最新稳定版本号改由 main 分支 `install.sh` 的 `DEBNAS_RELEASE_TAG` 提供，`debnas update`、`debnas check-update` 与安装脚本直接解析该常量
+- 发布工作流收尾合并到 `finalize-main`：双平台附件核验通过后在同一个收尾提交中把 main 切换为 latest 通道，并推送 GitHub 与 Gitee main
+- 发布脚本与维护文档同步收尾自动化说明（`tools/release.sh` 不再生成 `LATEST`，`release.yml` 采用 `finalize-main`）
+
+### Fixed
+- 发布测试：`resolve_install_tag` 的回退版本断言改为从 `install.sh` 动态读取 `DEBNAS_RELEASE_TAG`，修复硬编码旧版本号在升级后导致的用例失败
+
 ## [v1.0.2] - 2026-12-23
 
 ### Changed

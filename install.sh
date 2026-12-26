@@ -50,9 +50,9 @@ readonly BRANCH_CN_BASE="https://gitee.com/kekylin/debnas/repository/archive"
 # 发布通道：
 #   latest = main 分支脚本，安装其内置的 DEBNAS_RELEASE_TAG（由发布工作流更新）
 #   pinned = tag 内脚本（由 tools/release.sh --bump 生成），固定安装 DEBNAS_RELEASE_TAG
-readonly DEBNAS_RELEASE_CHANNEL="latest"
+readonly DEBNAS_RELEASE_CHANNEL="pinned"
 # 最新稳定版本（main 分支由发布工作流更新，tag 内由 --bump 固定，勿手改）
-readonly DEBNAS_RELEASE_TAG="v1.0.2"
+readonly DEBNAS_RELEASE_TAG="v1.0.3"
 
 # ==================== 输出函数 ====================
 
