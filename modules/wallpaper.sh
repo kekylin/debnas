@@ -9,7 +9,7 @@
 # @debian_min: 13
 # @interactive: true
 # @cron: true
-# @cron_schedule: 0 0 * * *
+# @cron_schedule: 45 0 * * *
 # 功能：Cockpit 登录页必应每日壁纸自动管理
 
 set -euo pipefail
@@ -454,7 +454,7 @@ module_plan() {
   echo "service|Cockpit 面板|启用/禁用：重启 Cockpit（或 cockpit.socket）；定时更新仅在样式变化时重启"
   case "$cron" in
     on)  echo "info|定时任务|已开启每日更新" ;;
-    *)   echo "cron|定时任务|启用壁纸时询问定时表达式并注册定时任务（默认每天 00:00）；禁用时移除" ;;
+    *)   echo "cron|定时任务|启用壁纸时询问定时表达式并注册定时任务（默认每天 00:45）；禁用时移除" ;;
   esac
 
   # 禁用

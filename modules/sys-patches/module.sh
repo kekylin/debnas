@@ -6,7 +6,7 @@
 # @version: 1.1.0
 # @order: 71
 # @cron: true
-# @cron_schedule: 0 0 * * *
+# @cron_schedule: 0 1 * * *
 # @interactive: true
 # 功能：系统更新检查与邮件通知（目录模块入口）
 
@@ -166,7 +166,7 @@ module_plan() {
       schedule=$(cron_get_schedule "sys-patches" 2>/dev/null) || schedule=""
       echo "info|定时任务|已启用：${schedule}（$(cron_describe "$schedule")）"
       ;;
-    *) echo "cron|定时任务|启用更新检查时询问定时表达式并注册定时任务（默认每天 00:00）；禁用时移除" ;;
+    *) echo "cron|定时任务|启用更新检查时询问定时表达式并注册定时任务（默认每天 01:00）；禁用时移除" ;;
   esac
   echo "cron|定时任务|禁用：移除定时检查条目"
   return 0

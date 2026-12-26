@@ -11,7 +11,7 @@ STATE_FILE="${DATA_DIR}/applied.state"
 CRON_SCRIPT_PATH="${DATA_DIR}/firewalld_ipthreat.sh"
 
 DEFAULT_THREAT_LEVEL=50
-DEFAULT_UPDATE_CRON="0 0 * * *"
+DEFAULT_UPDATE_CRON="15 0 * * *"
 ZONE="drop"
 IPSET_NAME_IPV4="ipthreat_block_ipv4"
 IPSET_NAME_IPV6="ipthreat_block_ipv6"

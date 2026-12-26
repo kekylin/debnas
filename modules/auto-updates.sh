@@ -7,7 +7,7 @@
 # @order: 41
 # @interactive: true
 # @cron: true
-# @cron_schedule: 0 0 * * *
+# @cron_schedule: 15 1 * * *
 # 功能：按 DebNAS 定时任务自动安装 Debian 安全更新，并发送更新/重启通知（独立开关）
 
 set -euo pipefail
@@ -99,9 +99,9 @@ _au_resolve_schedule() {
   local schedule=""
   schedule=$(cron_get_schedule "auto-updates" 2>/dev/null) || schedule=""
   if [[ -z "$schedule" ]]; then
-    schedule=$(get_module_field "auto-updates" "cron_schedule" "0 0 * * *" 2>/dev/null) || schedule=""
+    schedule=$(get_module_field "auto-updates" "cron_schedule" "15 1 * * *" 2>/dev/null) || schedule=""
   fi
-  [[ -n "$schedule" ]] || schedule="0 0 * * *"
+  [[ -n "$schedule" ]] || schedule="15 1 * * *"
   printf '%s' "$schedule"
 }
 
@@ -710,7 +710,7 @@ module_plan() {
     echo "pkg|unattended-upgrades|使用 apt 安装（Debian 官方自动更新工具）"
   fi
   echo "write|${_AU_POLICY_FILE}|启用：仅 Debian Security 源、不自动删除依赖；禁用：写入显式停用策略"
-  echo "cron|auto-updates|启用时询问运行频率并注册 DebNAS 定时任务（默认每天 00:00）；禁用时移除"
+  echo "cron|auto-updates|启用时询问运行频率并注册 DebNAS 定时任务（默认每天 01:15）；禁用时移除"
   echo "service|apt-daily.timer apt-daily-upgrade.timer|启用时停止并禁用系统 APT 定时器；禁用时保持停用"
   echo "risk|自动安全更新|部分安全更新（如内核）需要系统重启后生效；本定时任务不执行系统重启，系统重启须由系统管理员在维护窗口手动执行"
   cron=$(cron_state "auto-updates" 2>/dev/null) || cron="off"

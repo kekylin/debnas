@@ -7,7 +7,7 @@
 # @version: 2.0.0
 # @order: 73
 # @cron: true
-# @cron_schedule: 0 0 * * *
+# @cron_schedule: 30 0 * * *
 # 功能：自动更新 /etc/hosts 文件（目录模块入口）
 
 set -euo pipefail
@@ -197,7 +197,7 @@ module_plan() {
   if [[ "$(cron_state hosts-sync)" == "on" ]]; then
     echo "info|定时任务|定时更新已开启（$(cron_get_schedule hosts-sync 2>/dev/null || echo 已注册)）；禁用时移除"
   else
-    echo "cron|定时任务|启用时询问定时表达式并写入 root 定时任务（默认 0 0 * * *）；禁用时移除"
+    echo "cron|定时任务|启用时询问定时表达式并写入 root 定时任务（默认 30 0 * * *）；禁用时移除"
   fi
   echo "risk|域名解析|列表内域名将固定解析到写入的 IP，未开定时更新时 IP 过期可能导致访问失败"
   return 0

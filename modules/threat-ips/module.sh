@@ -8,7 +8,7 @@
 # @version: 2.0.0
 # @order: 43
 # @cron: true
-# @cron_schedule: 0 0 * * *
+# @cron_schedule: 15 0 * * *
 # 功能：Firewalld-IPThreat 自动化威胁情报更新系统（目录模块入口）
 
 set -euo pipefail
