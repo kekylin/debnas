@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.0.4] - 2026-12-26
+
+### Changed
+- 最新稳定版改由发布平台元数据解析：GitHub 使用 `releases/latest`，Gitee 使用 Release 列表筛选非预发布正式版，失败时自动回退另一平台与备用接口；预发布版本不会成为最新版，平台返回非正式版或格式异常时拒绝安装与自动更新；平台不可用时回退 main 分支 `install.sh` 的 `DEBNAS_RELEASE_TAG`
+- 仓库内 `install.sh` 始终保持 `latest` 通道；发布页附件中的 `install.sh` 为构建时生成的固定版本安装器，只安装对应发布版本；`debnas update` 无参数仍只升不降，显式 `--tag` 行为不变
+- 发布工具调整：`tools/release.sh` 的 `--bump` 正式版同步更新 `args.sh` 的 `DEBNAS_VERSION` 与 `install.sh` 的 `DEBNAS_RELEASE_TAG`，预发布只更新 `args.sh`；构建时生成 pinned `install.sh` 并纳入 `SHA256SUMS` 与自检；移除 `--channel`、`--is-newer`
+- 发布工作流移除 `finalize-main` 与 `RELEASE_BOT_TOKEN` 依赖，正式版双平台核验通过后由无提交的 `sync-gitee-main` 快进同步 Gitee main，不再产生 main 通道切换的额外提交
+- 同步更新测试、内部维护文档与用户文档
+
 ## [v1.0.3] - 2026-12-26
 
 ### Changed
