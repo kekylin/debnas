@@ -3,7 +3,7 @@
 # @name: 自动安全更新
 # @category: 安全防护
 # @depends:
-# @version: 1.3.1
+# @version: 1.3.2
 # @order: 41
 # @interactive: true
 # @cron: true

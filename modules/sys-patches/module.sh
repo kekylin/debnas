@@ -3,7 +3,7 @@
 # @name: 检查系统更新
 # @category: 系统维护
 # @depends:
-# @version: 1.1.0
+# @version: 1.1.1
 # @order: 71
 # @cron: true
 # @cron_schedule: 0 1 * * *

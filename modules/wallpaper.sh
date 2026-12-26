@@ -4,7 +4,7 @@
 # @category: 管理面板
 # @depends: curl
 # @depend_modules: sources,cockpit
-# @version: 1.0.0
+# @version: 1.0.1
 # @order: 35
 # @debian_min: 13
 # @interactive: true
